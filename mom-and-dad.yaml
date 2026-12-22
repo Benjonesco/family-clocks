@@ -1,0 +1,19 @@
+# Mom and Dad's clock. Holds no passwords and no town: those are typed in on the clock, under Settings.
+substitutions:
+  my_id: momdad
+  owner: Mom and Dad
+  morning: Good morning, Mom and Dad
+  ap_name: Mom and Dad Clock
+  # Who this clock can message. The other clock joins the list when it exists; a change here arrives as an update.
+  # my_id stays the same for good, whatever the owner is called: the service login and the update address use it.
+  peer1_id: ben
+  peer1_name: Ben
+  timezone: America/New_York
+packages:
+  people: !include common/people.yaml
+  ui: !include common/ui.yaml
+  board: !include common/board.yaml
+  net: !include common/net.yaml
+esphome:
+  name: clock-momdad
+  friendly_name: Mom and Dad Clock

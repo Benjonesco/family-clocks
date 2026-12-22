@@ -1,0 +1,5 @@
+.esphome/
+*.bin
+secrets.yaml
+bens-test.yaml
+!updates/*.bin

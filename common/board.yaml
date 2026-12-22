@@ -1,0 +1,173 @@
+# Hardware: Freenove 4.0" ESP32-S3 display, FNK0104S.
+# Display, touch and backlight pins as run on a real board by the homeassistant_espscreen project;
+# audio pins from Freenove's own Sketch_07.1_Music. NOT YET TRIED ON OUR BOARDS.
+esp32:
+  variant: esp32s3
+  flash_size: 16MB
+  cpu_frequency: 240MHz
+  framework:
+    type: esp-idf
+    advanced:
+      loop_task_stack_size: 16384             # secure connections are set up on this stack
+      use_full_certificate_bundle: true       # so updates keep working for years if a site changes who signs its certificate
+    # The chip has 8 MB of extra memory, but by default only the pictures use it. Wi-Fi, secure connections and the
+    # screens then share about 200 KB, and running out restarts the clock. This lets them all spill over.
+    sdkconfig_options:
+      CONFIG_SPIRAM_USE_CAPS_ALLOC: n
+      CONFIG_SPIRAM_USE_MALLOC: y
+      CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL: "1024"
+      CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL: "49152"
+      # Wi-Fi's own buffers stay in the internal memory, which the radio needs.
+      CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: n
+      CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC: n
+      CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: y
+psram: {mode: octal, speed: 80MHz}
+
+spi: {id: lcd, clk_pin: GPIO12, mosi_pin: GPIO11}
+i2c: {id: bus, sda: GPIO16, scl: GPIO15, frequency: 400kHz}
+
+display:
+  - platform: mipi_spi
+    id: screen
+    model: ST7796
+    spi_id: lcd
+    dimensions: {width: 320, height: 480}
+    color_order: bgr
+    invert_colors: true
+    dc_pin: {number: GPIO46, ignore_strapping_warning: true}
+    cs_pin: GPIO10
+    data_rate: 40MHz
+    # ESPHome's general ST7796 setup leaves this panel's voltages and gamma alone and uses another VCOM.
+    # These are Freenove's own values for the board (TFT_eSPI ST7796_Init.h); a wrong VCOM invites ghost images.
+    init_sequence:
+      - [0xF0, 0xC3]
+      - [0xF0, 0x96]
+      - [0xB4, 0x01]
+      - [0xB6, 0x80, 0x02, 0x3B]
+      - [0xE8, 0x40, 0x8A, 0x00, 0x00, 0x29, 0x19, 0xA5, 0x33]
+      - [0xC1, 0x06]
+      - [0xC2, 0xA7]
+      - [0xC5, 0x18]
+      - delay 120ms
+      - [0xE0, 0xF0, 0x09, 0x0B, 0x06, 0x04, 0x15, 0x2F, 0x54, 0x42, 0x3C, 0x17, 0x14, 0x18, 0x1B]
+      - [0xE1, 0xE0, 0x09, 0x0B, 0x06, 0x04, 0x03, 0x2B, 0x43, 0x42, 0x3B, 0x16, 0x14, 0x17, 0x1B]
+      - delay 120ms
+      - [0xF0, 0x3C]
+      - [0xF0, 0x69]
+    update_interval: never
+    auto_clear_enabled: false
+
+touchscreen:
+  - {platform: ft63x6, id: finger, i2c_id: bus, display: screen, interrupt_pin: GPIO17, reset_pin: GPIO18, update_interval: 30ms}
+
+output:
+  - platform: ledc
+    id: bl_pin
+    pin: {number: GPIO45, ignore_strapping_warning: true}
+    frequency: 20000Hz
+  # The speaker amplifier is on when GPIO1 is low.
+  - {platform: gpio, id: amp, pin: {number: GPIO1, inverted: true}}
+light:
+  - {platform: monochromatic, id: bl, output: bl_pin, restore_mode: ALWAYS_OFF, default_transition_length: 400ms, gamma_correct: 2.2}
+
+i2s_audio:
+  - {id: i2s, i2s_lrclk_pin: GPIO7, i2s_bclk_pin: GPIO5, i2s_mclk_pin: GPIO4}
+audio_dac:
+  - {platform: es8311, id: dac, i2c_id: bus, address: 0x18, bits_per_sample: 16bit, sample_rate: 16000}
+speaker:
+  - {platform: i2s_audio, id: spk, i2s_audio_id: i2s, i2s_dout_pin: GPIO8, dac_type: external, audio_dac: dac, sample_rate: 16000, bits_per_sample: 16bit, channel: mono, buffer_duration: 200ms, timeout: 3s}
+
+esphome:
+  includes: [common/blackbox.h]
+  on_boot:
+    priority: -50
+    then:
+      - lambda: |-
+          id(greet) = esp_reset_reason() == ESP_RST_POWERON;      // not after an update or a restart
+          std::string why = fam::box_read();
+          if (!why.empty()) id(trouble) = why;
+          // Sound has its own task, so drawing and Wi-Fi can't break it up.
+          xTaskCreate([](void *) {
+            static int16_t part[320];
+            bool on = false;
+            uint32_t heard = 0;
+            auto send = [&]() {
+              for (size_t sent = 0, tries = 0; sent < sizeof part && tries < 100;) {      // a silent speaker mustn't hang this
+                size_t took = id(spk).play((const uint8_t *) part + sent, sizeof part - sent, pdMS_TO_TICKS(20));
+                sent += took;
+                if (took == 0) { tries++; vTaskDelay(1); }
+              }
+            };
+            while (true) {
+              if (!fam::player.busy()) {
+                if (on && millis() - heard > 3000) { on = false; id(amp).turn_off(); }
+                vTaskDelay(pdMS_TO_TICKS(10));
+                continue;
+              }
+              if (!on) {
+                on = true;
+                id(amp).turn_on();
+                if (!fam::player.quick()) {      // let the amplifier settle: a tenth of a second of silence
+                  memset(part, 0, sizeof part);
+                  for (int i = 0; i < 5; i++) send();
+                }
+              }
+              fam::player.fill(part, 320);
+              send();
+              heard = millis();
+            }
+          }, "sounds", 4096, nullptr, 5, nullptr);
+
+interval:
+  # What the clock is doing, kept for the next start in case this one ends badly.
+  - interval: 1s
+    then: [{lambda: "fam::box_note(millis() / 1000, id(lv).get_current_page(), fam::player.busy(), id(online));"}]
+  # For a log taken over USB: the story of the last restart, repeated because the first lines are easily missed.
+  - interval: 15s
+    then:
+      - lambda: |-
+          if (!id(trouble).empty()) ESP_LOGW("clock", "Last restart: %s", id(trouble).c_str());
+          if (millis() < 300000) esp32::crash_handler_log();
+          ESP_LOGI("clock", "Up %us, memory free %uK, lowest %uK, largest block %uK", (unsigned) (millis() / 1000),
+                   (unsigned) fam::black_box.spare / 1024, (unsigned) fam::black_box.least / 1024, (unsigned) fam::black_box.block / 1024);
+
+script:
+  - id: backlight
+    parameters: {pct: int}
+    then:
+      - lambda: |-
+          static int last = -1;
+          if (pct == last) return;
+          last = pct;
+          auto call = id(bl).turn_on();
+          call.set_brightness(pct / 100.0f);
+          call.perform();
+  # The alarm repeats until stopped, climbing for about a minute if that option is on.
+  - id: sound
+    parameters: {play: bool}
+    then:
+      - lambda: |-
+          if (play) { fam::player.start(fam::ALARM + id(tone), id(wake_vol), true, id(climb)); return; }
+          if (!fam::player.repeating()) return;
+          fam::player.stop();
+          id(spk).stop();       // also what was already on its way
+  - id: chime
+    parameters: {what: int, loudness: int}
+    then:
+      - lambda: "if (!fam::player.repeating()) fam::player.start(what, loudness);"
+
+  # For giving the clock away: the next owner starts at "Set up Wi-Fi". The message service login stays, because
+  # the new owner was never told it, and so do the sound and screen settings.
+  - id: wipe
+    then:
+      - lambda: |-
+          id(k_town) = ""; id(k_tz) = ""; id(k_lat) = 0; id(k_lon) = 0;
+          id(has_wifi) = false; id(offline) = false; id(alarm_on) = false; id(trouble) = "";
+          id(notes).clear();
+          id(wlan).save_wifi_sta("", "");
+          global_preferences->sync();
+      - delay: 200ms
+      - lambda: "App.safe_reboot();"
+
+lvgl:
+  rotation: 90      # lying down, 480 x 320

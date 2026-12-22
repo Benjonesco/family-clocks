@@ -1,0 +1,73 @@
+# The clock's screens in a window on a PC (Linux or Mac with SDL2): esphome run sim.yaml
+# Also a fake internet, so every page has something on it.
+substitutions:
+  my_id: momdad
+  owner: Mom and Dad
+  morning: Good morning, Mom and Dad
+  ap_name: Mom and Dad Clock
+  peer1_id: william
+  peer1_name: William
+  peer2_id: ben
+  peer2_name: Ben
+packages:
+  people: !include common/people.yaml
+  ui: !include common/ui.yaml
+esphome:
+  name: clock-sim
+host:
+logger:
+time:
+  - {platform: host, id: now, timezone: America/New_York}
+display:
+  - platform: sdl
+    id: screen
+    dimensions: {width: 480, height: 320}
+    auto_clear_enabled: false
+    update_interval: never
+touchscreen:
+  - {platform: sdl, id: finger, display: screen}
+script:
+  - id: backlight
+    parameters: {pct: int}
+    then: [{lambda: 'static int last = -1; if (pct != last) { last = pct; ESP_LOGI("sim", "backlight %d%%", pct); }'}]
+  - id: sound
+    parameters: {play: bool}
+    then: [{lambda: 'ESP_LOGI("sim", "sound %s", play ? "on" : "off");'}]
+  - id: chime
+    parameters: {what: int, loudness: int}
+    then: [{lambda: 'ESP_LOGI("sim", "chime %d at %d", what, loudness);'}]
+  - id: publish_note
+    parameters: {to: string, text: string}
+    then: [{lambda: 'ESP_LOGI("sim", "note to %s: %s", to.c_str(), text.c_str());'}]
+  - id: publish_visit
+    parameters: {body: string}
+    then:
+      - lambda: 'ESP_LOGI("sim", "visit %s", body.c_str());'
+      - delay: 2s
+      - script.execute: {id: visit_answer, ok: true, text: "You're on the calendar"}
+  - id: scan_wifi
+    then:
+      - delay: 1s
+      - lambda: 'if (id(lv).get_current_page() != 15 || id(k_mode) != 1) return; id(picks) = {{"Home", "Home", "locked", "", ""}, {"Home Guest", "Home Guest", "open", "", ""}, {"Neighbor with a very long name", "N", "locked", "", ""}}; id(show_picks).execute(std::string("Choose Wi-Fi"));'
+  - id: join_wifi
+    parameters: {ssid: string, pass: string}
+    then: [{lambda: 'ESP_LOGI("sim", "join %s, %d characters", ssid.c_str(), (int) pass.size()); id(wifi_name) = ssid; id(online) = true; id(joined).execute();'}]
+  - id: find_town
+    parameters: {query: string}
+    then: [{lambda: 'id(picks) = {{"Sampleville, Ohio", "40.00", "-82.00", "America/New_York", ""}, {"Sampleville, Texas", "31.00", "-97.00", "America/Chicago", ""}}; id(show_picks).execute(std::string("Which one?"));'}]
+  - id: set_town
+    parameters: {label: string, lat: string, lon: string, tz: string}
+    then: [{lambda: 'ESP_LOGI("sim", "town %s %s %s %s", label.c_str(), lat.c_str(), lon.c_str(), tz.c_str()); id(k_town) = label; id(toast).execute("Weather is now for " + label);'}]
+  - id: set_service
+    parameters: {host: string, pass: string}
+    then: [{lambda: 'ESP_LOGI("sim", "service %s, %d characters", host.c_str(), (int) pass.size());'}]
+  - id: radio
+    parameters: {want: bool}
+    then: [{lambda: 'static int last = -1; if (last != want) { last = want; ESP_LOGI("sim", "radio %s", want ? "on" : "off"); }'}]
+  - id: keep_time
+    parameters: {stamp: int64_t}
+    then: [{lambda: 'ESP_LOGI("sim", "time set to %lld", (long long) stamp);'}]
+  - id: wipe
+    then: [{lambda: 'ESP_LOGI("sim", "wiped");'}]
+  - id: check_update
+    then: [{delay: 1s}, {lambda: 'id(fw_line) = "Up to date";'}]

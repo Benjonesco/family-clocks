@@ -1,0 +1,247 @@
+# Test build: fills every page with sample data, taps real buttons, saves a picture of each step.
+packages:
+  sim: !include ../sim.yaml
+esphome:
+  name: clock-shots
+  on_boot:
+    priority: -200
+    then:
+      # First start: nothing is set up, so the clock must lead the way by itself.
+      - delay: 6s
+      - snapshot.take: {id: screen, filename: first.bmp}
+      - lambda: |-
+          ESP_LOGI("test", "out of the box: the clock (want 1), with the set-up button (want 0): %d %d", (int) id(lv).get_current_page(), lv_obj_has_flag(id(c_setup), LV_OBJ_FLAG_HIDDEN));
+          int bad = 0;
+          auto look = [&](lv_obj_t *o) { lv_area_t a; lv_obj_get_coords(o, &a); return a; };
+          for (const char *text : {"Wed, Sep 28", "Tap to set the time"}) {
+            lv_label_set_text(id(c_date), text);
+            for (int m = 1; m < 1440; m++) {
+              id(place).execute(m);
+              lv_obj_update_layout(id(c_sky));
+              auto d = look(id(c_date)), l = look(id(c_logo)), b = look(id(c_setup));
+              if (d.x2 + 6 > l.x1 && d.x1 < l.x2 + 6) bad++;
+              if (d.x2 + 6 > b.x1 && d.x1 < b.x2 + 6) bad++;
+              if (b.x1 < l.x2 && b.x2 > l.x1) bad++;
+            }
+          }
+          ESP_LOGI("test", "top row overlaps (want 0): %d", bad);
+          // The same with no time known: a placeholder, not a wrong time.
+          lv_label_set_text(id(c_time), "--:--");
+          id(place).execute(12);
+          lv_refr_now(nullptr);
+          id(screen).take_snapshot_or_log("notime.bmp", 0, 0);
+          lv_obj_send_event(id(c_setup), LV_EVENT_CLICKED, nullptr);
+      - delay: 2s
+      - lambda: |-
+          ESP_LOGI("test", "first start lists Wi-Fi (want 15): %d", (int) id(lv).get_current_page());
+          lv_obj_send_event(id(x_0), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "asks for the password (want 9, mode 1): %d %d", (int) id(lv).get_current_page(), id(k_mode));
+          {
+            // Press every key on every layout: all 95 characters must be typeable.
+            std::string typed;
+            lv_obj_t *kb = id(k_keys)->obj;
+            auto tap = [&](const char *want) {
+              for (uint32_t i = 0; ; i++) {
+                const char *t = lv_buttonmatrix_get_button_text(kb, i);
+                if (t == nullptr) return false;
+                if (strcmp(t, want) == 0) {
+                  lv_buttonmatrix_set_selected_button(kb, i);
+                  lv_obj_send_event(kb, LV_EVENT_VALUE_CHANGED, nullptr);
+                  return true;
+                }
+              }
+            };
+            int missing = 0;
+            for (char c = 33; c < 127; c++) {
+              char want[2] = {c, 0};
+              lv_textarea_set_text(id(k_box), "");
+              fam::keyboard.start(false);
+              bool hit = tap(want);
+              if (!hit) { fam::keyboard.start(false); tap("Shift"); hit = tap(want); }
+              if (!hit) { fam::keyboard.start(false); tap("Symbols"); hit = tap(want); }
+              if (!hit || strcmp(lv_textarea_get_text(id(k_box)), want) != 0) { missing++; ESP_LOGE("test", "can't type %c", c); }
+            }
+            ESP_LOGI("test", "characters that can't be typed (want 0): %d", missing);
+            lv_textarea_set_text(id(k_box), "");
+            fam::keyboard.start(false);
+            tap("Shift"); tap("L"); tap("a"); tap("k"); tap("e"); tap("Space"); tap("7");
+            ESP_LOGI("test", "one capital then small (want Lake 7): %s", lv_textarea_get_text(id(k_box)));
+            tap("Shift"); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("shift.bmp", 0, 0);
+            tap("Shift"); tap("A"); tap("B"); tap("CAPS"); tap("c"); tap(LV_SYMBOL_BACKSPACE);
+            ESP_LOGI("test", "caps lock (want Lake 7AB): %s", lv_textarea_get_text(id(k_box)));
+            tap("Symbols"); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("symbols.bmp", 0, 0);
+            tap("Letters");
+          }
+          lv_textarea_set_text(id(k_box), "secret123");
+          lv_refr_now(nullptr);
+          id(screen).take_snapshot_or_log("pass.bmp", 0, 0);
+          id(keys_done).execute();
+          ESP_LOGI("test", "then the town (want 9, mode 2): %d %d", (int) id(lv).get_current_page(), id(k_mode));
+          lv_refr_now(nullptr);
+          id(screen).take_snapshot_or_log("town.bmp", 0, 0);
+          lv_textarea_set_text(id(k_box), "Sampleville");
+          id(keys_done).execute();
+          lv_obj_send_event(id(x_0), LV_EVENT_CLICKED, nullptr);
+      - delay: 3500ms
+      - lambda: 'ESP_LOGI("test", "and lands on the clock (want 1 or 2): %d", (int) id(lv).get_current_page());'
+      - lambda: |-
+          id(online) = true; id(msg_up) = true;
+          id(wx_at) = id(now).now().timestamp; id(wx_temp) = 46.4; id(wx_hi) = 52; id(wx_lo) = 31; id(wx_code) = 2;
+          id(wx_inhg) = 30.12; id(wx_change) = 0.04;
+          id(alarm_on) = true;
+          id(peek_until) = millis() + 600000;
+          id(lake_at) = id(now).now().timestamp - 300;
+          id(lake_row).execute(0, std::string("Living room"), std::string("61"), std::string("Heating, 48%"));
+          id(lake_row).execute(1, std::string("Master"), std::string("60"), std::string("Idle, 51%"));
+          id(lake_row).execute(2, std::string("Small bedroom"), std::string("59"), std::string("Idle, 50%"));
+          id(lake_row).execute(3, std::string("Porch"), std::string("38"), std::string("Wind 4 mph"));
+          lv_label_set_text(id(l_who), "House is on Away.\nNext visit: Sample, Jan 5");
+          id(go).execute(1);
+      - delay: 1500ms
+      - snapshot.take: {id: screen, filename: clock.bmp}
+      - lambda: |-
+          // Every minute of a day, with the widest time and date: nothing off the screen, date clear of the logo.
+          lv_label_set_text(id(c_time), "10:00");
+          lv_label_set_text(id(c_date), "Wednesday, September 28");
+          int bad = 0;
+          auto look = [&](lv_obj_t *o) { lv_area_t a; lv_obj_get_coords(o, &a); return a; };
+          for (int m = 1; m < 1440; m++) {
+            id(place).execute(m);
+            lv_obj_update_layout(id(c_sky));
+            auto a = look(id(c_time)), d = look(id(c_date)), l = look(id(c_logo));
+            if (a.x1 < 4 || a.x2 > 475 || d.x1 < 4 || d.x2 > 475) bad++;
+            if (d.x2 >= l.x1 && d.x1 <= l.x2) bad++;
+          }
+          ESP_LOGI("test", "clock face out of place (want 0): %d", bad);
+          auto t = id(now).now();
+          int rise = id(wx_rise), set = id(wx_set), at = t.hour * 60 + t.minute;
+          struct { const char *name; int m, code, rise, set; } views[] = {{"day", 12, 2, at - 300, at + 300}, {"grey", 23, 61, at - 300, at + 300}, {"evening", 34, 0, at + 300, at + 600}};
+          for (auto &v : views) {
+            id(wx_code) = v.code; id(wx_rise) = v.rise; id(wx_set) = v.set;
+            id(draw).execute();
+            for (int i = 0; i < 230; i++) id(drift).execute();
+            id(place).execute(v.m);
+            lv_refr_now(nullptr);
+            id(screen).take_snapshot_or_log(std::string(v.name) + ".bmp", 0, 0);
+          }
+          uint32_t took = millis();
+          for (int i = 0; i < 40; i++) { id(drift).execute(); lv_refr_now(nullptr); }
+          ESP_LOGI("test", "40 sky steps took %d ms on this PC", (int) (millis() - took));
+          id(wx_rise) = rise; id(wx_set) = set; id(wx_code) = 2;
+      - lambda: |-
+          struct { int page; const char *name; } all[] = {{0, "boot"}, {2, "night"}, {4, "baro"}, {6, "menu"}, {7, "set"}, {8, "send"}, {9, "type"}, {10, "lake"}, {14, "prefs"}, {16, "screen"}, {19, "sound"}, {20, "tone"}, {17, "update"}, {11, "visit"}};
+          {
+            // Button chimes: on a button yes; on a keyboard key, at night or switched off no.
+            auto tap = [&](lv_obj_t *o) { lv_indev_send_event(lv_indev_get_next(nullptr), LV_EVENT_CLICKED, o); };
+            ESP_LOGI("test", "exactly one chime 0 follows");
+            tap(id(x_0));
+            tap(id(k_keys)->obj);
+            id(n_from) = 0; id(n_to) = 23; tap(id(x_0)); id(n_from) = 22; id(n_to) = 7;
+            id(taps) = false; tap(id(x_0)); id(taps) = true;
+            ESP_LOGI("test", "end of button chimes");
+            id(go).execute(20);
+            lv_obj_send_event(id(t_3), LV_EVENT_CLICKED, nullptr);
+            ESP_LOGI("test", "picked tone (want 3, Birdsong): %d, %s", id(tone), fam::TONES[id(tone)]);
+            lv_obj_send_event(id(t_climb), LV_EVENT_CLICKED, nullptr);
+            ESP_LOGI("test", "climb switched off (want 0): %d", id(climb));
+            lv_obj_send_event(id(t_climb), LV_EVENT_CLICKED, nullptr);
+          }
+          id(net_line) = "No Wi-Fi: found 14 in 128 tries, 114 refused, code 201/0";
+          id(trouble) = "power dipped after 7s. Page 1, sound, Wi-Fi, memory 88K, low 61K, block 40K";
+          int i = 0;
+          for (auto &p : all) {
+            id(go).execute(p.page);
+            lv_refr_now(nullptr);
+            id(screen).take_snapshot_or_log(std::string(p.name) + ".bmp", 0, 0);
+          }
+          // Next, then "Yes, add it", by pressing the real buttons.
+          lv_obj_t *next = lv_obj_get_child(lv_screen_active(), -1);
+          lv_obj_send_event(next, LV_EVENT_CLICKED, nullptr);
+          lv_refr_now(nullptr);
+          id(screen).take_snapshot_or_log("sure.bmp", 0, 0);
+          lv_obj_send_event(lv_obj_get_child(lv_screen_active(), -1), LV_EVENT_CLICKED, nullptr);
+      - delay: 2500ms
+      - snapshot.take: {id: screen, filename: undo.bmp}
+      - lambda: 'ESP_LOGI("test", "no visit line above; waiting to undo (want 2): %d", id(undo));'
+      - delay: 5s
+      - snapshot.take: {id: screen, filename: toast.bmp}
+      - delay: 3s
+      - lambda: 'ESP_LOGI("test", "page after visit (want 1): %d", (int) id(lv).get_current_page()); id(note_in).execute(std::string("Ben"), std::string("Merry Christmas! Lake house soon? It’s going to be a good one."));'
+      - delay: 500ms
+      - snapshot.take: {id: screen, filename: note.bmp}
+      - lambda: |-
+          lv_obj_send_event(lv_obj_get_child(lv_screen_active(), 3), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "heart: page (want 13): %d", (int) id(lv).get_current_page());
+      - delay: 8s
+      - lambda: |-
+          ESP_LOGI("test", "one heart sent above; page (want 1): %d", (int) id(lv).get_current_page());
+          id(send_to) = 0; id(send_note).execute(std::string("never to be sent"));
+      - delay: 4s
+      - lambda: |-
+          lv_obj_send_event(id(o_undo), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "undone: %s, button hidden (want 1): %d", lv_label_get_text(id(o_text)), lv_obj_has_flag(id(o_undo), LV_OBJ_FLAG_HIDDEN));
+          id(ask_visit).execute(); id(take_back).execute();
+          ESP_LOGI("test", "undone: %s", lv_label_get_text(id(o_text)));
+      - delay: 6s
+      - lambda: |-
+          ESP_LOGI("test", "nothing sent above; page (want 1): %d", (int) id(lv).get_current_page());
+          id(send_note).execute(std::string("first")); id(send_note).execute(std::string("second"));
+      - delay: 8s
+      - lambda: |-
+          // Alarm for this very minute
+          auto t = id(now).now();
+          id(alarm_min) = t.hour * 60 + t.minute; id(a_done) = 0; id(tick).execute();
+          ESP_LOGI("test", "ringing state (want 2): %d", id(a_state));
+      - delay: 200ms
+      - snapshot.take: {id: screen, filename: alarm.bmp}
+      - lambda: |-
+          lv_obj_send_event(id(r_snooze), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "snoozed (want 3): %d", id(a_state));
+          id(tick).execute();
+          ESP_LOGI("test", "still snoozed (want 3): %d", id(a_state));
+          id(a_since) -= 541; id(tick).execute();
+          ESP_LOGI("test", "rings again (want 2): %d", id(a_state));
+          lv_obj_send_event(id(r_stop), LV_EVENT_CLICKED, nullptr);
+          id(tick).execute();
+          ESP_LOGI("test", "stopped and stays stopped (want 0): %d page %d", id(a_state), (int) id(lv).get_current_page());
+      - delay: 300ms
+      - lambda: |-
+          // Wi-Fi: scan, pick the first (locked) network, type a password, done.
+          id(go).execute(14);
+          lv_obj_send_event(lv_obj_get_child(lv_screen_active(), 2), LV_EVENT_CLICKED, nullptr);
+      - delay: 1500ms
+      - snapshot.take: {id: screen, filename: pick.bmp}
+      - lambda: |-
+          lv_obj_send_event(id(x_0), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "password page (want 9): %d", (int) id(lv).get_current_page());
+          lv_textarea_set_text(id(k_box), "secret123");
+          id(keys_done).execute();
+          ESP_LOGI("test", "joined (want Home): %s", id(wifi_name).c_str());
+          // Town: type, pick the second.
+          id(open_keys).execute(2, std::string("Town or ZIP code"));
+          lv_textarea_set_text(id(k_box), "Sampleville");
+          id(keys_done).execute();
+          lv_obj_send_event(id(x_1), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "town (want Sampleville, Texas): %s", id(k_town).c_str());
+      - delay: 300ms
+      - lambda: |-
+          // Choose "Use without Wi-Fi", set a date by hand, look at the pages that remain.
+          id(setup_wifi).execute();
+      - delay: 1300ms
+      - lambda: |-
+          lv_obj_send_event(id(x_off), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "offline (want 1): %d", id(offline));
+          id(set_time).execute();
+          id(set_at) = {2027, 1, 31, 15, 5};
+          id(step_time).execute(1, 1);
+          ESP_LOGI("test", "Jan 31 plus a month (want 2/28): %d/%d", id(set_at)[1], id(set_at)[2]);
+          id(step_time).execute(1, 5);
+          lv_refr_now(nullptr);
+          id(screen).take_snapshot_or_log("time.bmp", 0, 0);
+          id(save_time).execute();      // July 28 2027, 3:05 PM Eastern (daylight time) = 1816801500
+          id(go).execute(14); lv_refr_now(nullptr);
+          id(screen).take_snapshot_or_log("offset.bmp", 0, 0);
+          id(go).execute(1); lv_refr_now(nullptr);
+          id(screen).take_snapshot_or_log("offclock.bmp", 0, 0);
+      - delay: 300ms
+      - lambda: "exit(0);"

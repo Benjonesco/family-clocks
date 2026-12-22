@@ -1,0 +1,20 @@
+# Family clocks
+
+Software for our family's nightstand clocks: time, alarm, weather, barometer, notes to each other and the lake house page. It runs on Freenove's 4.0" ESP32-S3 touch board (FNK0104S) and is built with [ESPHome](https://esphome.io) 2026.12.
+
+- `william.yaml` and `mom-and-dad.yaml` are the two clocks. Everything they share is in `common/`.
+- `sim.yaml` runs the screens on a PC. `tests/` holds the checks.
+- `make_manifest.py` writes the small file each clock reads to find a new version.
+
+No passwords, towns or server addresses belong in this repository. Those are typed in on the clock and stay in its memory through every update.
+
+## Updates
+
+Each clock reads `updates/<clock>.manifest.json` on the main branch at 3 AM, and when someone taps Settings, Updates, Check now. If the version there differs from its own, it installs the program next to it. So a push to `updates/` reaches the clocks: test it on the spare board first.
+
+```
+esphome compile william.yaml
+python make_manifest.py william .esphome/build/clock-william/build/firmware.ota.bin 1.0.10 updates/
+```
+
+The font is Outfit, under the SIL Open Font License (`common/fonts/OFL.txt`).

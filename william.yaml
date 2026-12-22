@@ -1,0 +1,17 @@
+# William's clock. Holds no passwords and no town: those are typed in on the clock, under Settings.
+substitutions:
+  my_id: william
+  owner: William
+  morning: Good morning, William
+  ap_name: William Clock
+  peer1_id: momdad
+  peer1_name: Mom and Dad
+  timezone: America/New_York
+packages:
+  people: !include common/people.yaml
+  ui: !include common/ui.yaml
+  board: !include common/board.yaml
+  net: !include common/net.yaml
+esphome:
+  name: clock-william
+  friendly_name: William Clock
