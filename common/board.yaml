@@ -21,6 +21,29 @@ esp32:
       CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP: n
       CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC: n
       CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC: y
+      # The radio needs only these two of the library's many formats.
+      CONFIG_AUDIO_DECODER_AAC_SUPPORT: y
+      CONFIG_AUDIO_DECODER_MP3_SUPPORT: y
+      CONFIG_AUDIO_DECODER_G711_SUPPORT: n
+      CONFIG_AUDIO_DECODER_AMRNB_SUPPORT: n
+      CONFIG_AUDIO_DECODER_AMRWB_SUPPORT: n
+      CONFIG_AUDIO_DECODER_FLAC_SUPPORT: n
+      CONFIG_AUDIO_DECODER_OPUS_SUPPORT: n
+      CONFIG_AUDIO_DECODER_VORBIS_SUPPORT: n
+      CONFIG_AUDIO_DECODER_ADPCM_SUPPORT: n
+      CONFIG_AUDIO_DECODER_ALAC_SUPPORT: n
+      CONFIG_AUDIO_DECODER_PCM_SUPPORT: n
+      CONFIG_AUDIO_DECODER_SBC_SUPPORT: n
+      CONFIG_AUDIO_DECODER_LC3_SUPPORT: n
+      CONFIG_AUDIO_DECODER_G722_SUPPORT: n
+      CONFIG_AUDIO_DECODER_G726_SUPPORT: n
+      CONFIG_AUDIO_DECODER_MS_ADPCM_SUPPORT: n
+      CONFIG_AUDIO_SIMPLE_DEC_WAV_SUPPORT: n
+      CONFIG_AUDIO_SIMPLE_DEC_M4A_SUPPORT: n
+      CONFIG_AUDIO_SIMPLE_DEC_TS_SUPPORT: n
+      CONFIG_AUDIO_SIMPLE_DEC_OGG_SUPPORT: n
+    components:
+      - {name: espressif/esp_audio_codec, ref: 2.7.0}       # Espressif's own decoder, free to use on its chips
 psram: {mode: octal, speed: 80MHz}
 
 spi: {id: lcd, clk_pin: GPIO12, mosi_pin: GPIO11}
@@ -73,9 +96,9 @@ light:
 i2s_audio:
   - {id: i2s, i2s_lrclk_pin: GPIO7, i2s_bclk_pin: GPIO5, i2s_mclk_pin: GPIO4}
 audio_dac:
-  - {platform: es8311, id: dac, i2c_id: bus, address: 0x18, bits_per_sample: 16bit, sample_rate: 16000}
+  - {platform: es8311, id: dac, i2c_id: bus, address: 0x18, bits_per_sample: 16bit, sample_rate: 32000}
 speaker:
-  - {platform: i2s_audio, id: spk, i2s_audio_id: i2s, i2s_dout_pin: GPIO8, dac_type: external, audio_dac: dac, sample_rate: 16000, bits_per_sample: 16bit, channel: mono, buffer_duration: 200ms, timeout: 3s}
+  - {platform: i2s_audio, id: spk, i2s_audio_id: i2s, i2s_dout_pin: GPIO8, dac_type: external, audio_dac: dac, sample_rate: 32000, bits_per_sample: 16bit, channel: mono, buffer_duration: 200ms, timeout: 3s}
 
 esphome:
   includes: [common/blackbox.h]
@@ -93,7 +116,7 @@ esphome:
           ESP_LOGI("clock", "Sound chip volume (want 0.75): %.2f", id(dac).volume());
           // Sound has its own task, so drawing and Wi-Fi can't break it up.
           xTaskCreate([](void *) {
-            static int16_t part[320];
+            static int16_t part[640];
             bool on = false;
             uint32_t heard = 0;
             auto send = [&]() {
@@ -104,7 +127,7 @@ esphome:
               }
             };
             while (true) {
-              if (!fam::player.busy()) {
+              if (!fam::mixer.busy()) {
                 if (on && millis() - heard > 3000) { on = false; id(amp).turn_off(); }
                 vTaskDelay(pdMS_TO_TICKS(10));
                 continue;
@@ -117,16 +140,16 @@ esphome:
                   for (int i = 0; i < 5; i++) send();
                 }
               }
-              fam::player.fill(part, 320);
+              fam::mixer.fill(part, 640);
               send();
               heard = millis();
             }
-          }, "sounds", 4096, nullptr, 5, nullptr);
+          }, "sounds", 6144, nullptr, 5, nullptr);
 
 interval:
   # What the clock is doing, kept for the next start in case this one ends badly.
   - interval: 1s
-    then: [{lambda: "fam::box_note(millis() / 1000, id(lv).get_current_page(), fam::player.busy(), id(online));"}]
+    then: [{lambda: "fam::box_note(millis() / 1000, id(lv).get_current_page(), fam::mixer.busy(), id(online));"}]
   # For a log taken over USB: the story of the last restart, repeated because the first lines are easily missed.
   - interval: 15s
     then:
@@ -152,14 +175,16 @@ script:
     parameters: {play: bool}
     then:
       - lambda: |-
+          if (play && id(wake_with) >= 0) { fam::backdrop.wake(id(wake_with), id(wake_vol), id(tone), id(climb)); return; }
           if (play) { fam::player.start(fam::ALARM + id(tone), id(wake_vol), true, id(climb)); return; }
-          if (!fam::player.repeating()) return;
+          if (!fam::player.repeating() && !fam::backdrop.waking()) return;
+          fam::backdrop.stop(true);       // in this order: it may be about to hand over to the tone
           fam::player.stop();
           id(spk).stop();       // also what was already on its way
   - id: chime
     parameters: {what: int, loudness: int}
     then:
-      - lambda: "if (!fam::player.repeating()) fam::player.start(what, loudness);"
+      - lambda: "if (!fam::player.repeating() && !fam::backdrop.waking()) fam::player.start(what, loudness);"
 
   # For giving the clock away: the next owner starts at "Set up Wi-Fi". The message service login stays, because
   # the new owner was never told it, and so do the sound and screen settings.

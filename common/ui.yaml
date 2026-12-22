@@ -1,11 +1,12 @@
 # Screens and behaviour shared by every family clock. No hardware and no internet in this file:
 # board.yaml (the real clock) and sim.yaml (a window on a PC) each supply the scripts it calls:
-#   backlight(pct)  sound(on)  chime(what, loudness)  publish_note(to, text, code)  publish_visit(json)  note_done(key)
+#   backlight(pct)  sound(on)  chime(what, loudness)  publish_note(to, text, code)  publish_visit(json)  note_done(key)  tune_in(on)
 esphome:
   includes:
     - common/clock.h
     - common/keys.h
     - common/sounds.h
+    - common/backdrop.h
     - common/show.h
   on_boot:
     priority: -100
@@ -91,6 +92,11 @@ globals:
   - {id: lake_at, type: time_t, initial_value: "0"}
   - {id: v_day, type: int, initial_value: "1"}
   - {id: v_slot, type: int, initial_value: "1"}
+  - {id: play_vol, type: int, restore_value: true, initial_value: "40"}      # sleep sounds and radio
+  - {id: play_mins, type: int, restore_value: true, initial_value: "30"}     # sleep timer; 0 is until stopped
+  - {id: wake_with, type: int, restore_value: true, initial_value: "-1"}     # a sleep sound or the radio instead of the tone
+  - {id: early, type: bool, initial_value: "false"}      # the station is being fetched a minute before it is needed
+  - {id: air, type: int, initial_value: "0"}       # the radio: 0 off, 1 connecting, 2 playing, 3 gave up
   - {id: v_nights, type: int, initial_value: "2"}
   - {id: wait_to, type: int, initial_value: "0"}   # the message waiting out its five seconds
   - {id: wait_text, type: std::string}
@@ -121,6 +127,7 @@ script:
     parameters: {page: int}
     then:
       - lambda: |-
+          if (id(lv).get_current_page() == 20 && page != 20) { id(pick_wake).stop(); if (page != 3) fam::backdrop.stop(); }     // ends the sample
           id(lv).show_page(page, LV_SCREEN_LOAD_ANIM_NONE, 0);
           id(draw).execute();
 
@@ -215,7 +222,7 @@ script:
               lv_obj_set_style_translate_x(lv_obj_get_child(note, i), day.x, LV_PART_MAIN);
               lv_obj_set_style_translate_y(lv_obj_get_child(note, i), day.y, LV_PART_MAIN);
             }
-            for (lv_obj_t *o : {id(d_time), id(d_alarm)}) {
+            for (lv_obj_t *o : {id(d_time), id(d_alarm), id(d_stop)}) {
               lv_obj_set_style_translate_x(o, dark.x, LV_PART_MAIN);
               lv_obj_set_style_translate_y(o, o == id(d_time) ? dark.y : dark.y / 3, LV_PART_MAIN);
             }
@@ -230,8 +237,11 @@ script:
             put(id(b_wifi), "");
           } else if (page == 1) {
             put(id(c_time), hm);
-            lv_obj_set_hidden(id(c_setup), !fresh_box);
-            put(id(c_date), ok ? t.strftime(fresh_box ? "%a, %b " : "%A, %B ") + std::to_string(t.day_of_month)
+            // The button across from the logo: set-up when the clock is new, and a way to stop whatever is playing.
+            int plays = fam::backdrop.playing();
+            put(id(c_pill), plays < 0 ? "Set up Wi-Fi" : plays == fam::RADIO ? "Stop ${radio_name}" : "Stop sound");
+            lv_obj_set_hidden(id(c_setup), !fresh_box && plays < 0);
+            put(id(c_date), ok ? t.strftime(fresh_box || plays >= 0 ? "%a, %b " : "%A, %B ") + std::to_string(t.day_of_month)
                                : solo ? "Tap to set the time" : id(online) ? "Getting the time..." : "Looking for your Wi-Fi...");
             put(id(c_alarm), id(a_state) == 3 ? "Snoozing" : "Alarm\n" + al);
             if (wx) {
@@ -255,6 +265,7 @@ script:
             }
           } else if (page == 2) {
             put(id(d_time), hm);
+            lv_obj_set_hidden(id(d_stop), fam::backdrop.playing() < 0);
             put(id(d_alarm), id(a_state) == 3 ? "Snoozing" : id(alarm_on) ? "Alarm " + al : "");
           } else if (page == 3) {
             put(id(r_time), hm);
@@ -280,6 +291,7 @@ script:
             put(id(z_two), solo ? "Date and time" : "Weather town");
             put(id(z_four), solo ? "About this clock" : "Updates");
             lv_obj_set_hidden(id(z_msg), solo);
+            lv_obj_set_hidden(id(z_snd), !solo);
             put(id(z_town), solo ? (ok ? t.strftime("%b ") + std::to_string(t.day_of_month) + ", " + hm : "Not set") : id(k_town).empty() ? "Not set" : id(k_town));
             put(id(z_upd), "Version ${version}");
           } else if (page == 18) {
@@ -299,15 +311,36 @@ script:
             put(id(y_chm), id(soft_vol) == 0 ? "Off" : std::to_string(id(soft_vol)) + "%");
             put(id(y_vol), std::to_string(id(wake_vol)) + "%");
             put(id(y_tap), id(taps) ? "On" : "Off");
-            put(id(y_tone), fam::TONES[id(tone)]);
+            put(id(y_tone), id(wake_with) < 0 ? fam::TONES[id(tone)] : id(wake_with) == fam::RADIO ? "${radio_name} radio" : fam::BACKDROPS[id(wake_with)]);
+          } else if (page == 23) {
+            int plays = fam::backdrop.playing();
+            lv_obj_t *all[] = {id(q_0), id(q_1), id(q_2), id(q_3), id(q_4), id(q_5)};
+            for (int i = 0; i < fam::BACKDROP_COUNT; i++) {
+              std::string name = i == fam::RADIO ? "${radio_name} radio" : fam::BACKDROPS[i];
+              put(lv_obj_get_child(all[i], 0), i == plays ? "Stop" : name);
+              lv_obj_set_style_bg_color(all[i], lv_color_hex(i == plays ? 0x2E7D4F : i == fam::RADIO ? 0x5B4E78 : 0x1D4A73), LV_PART_MAIN);
+            }
+            put(id(q_vol), std::to_string(id(play_vol)) + "%");
+            put(id(q_time), id(play_mins) == 0 ? "Plays until stopped" : "Stops after " + std::to_string(id(play_mins)) + " min");
+            int left = fam::backdrop.minutes_left();
+            std::string on = plays == fam::RADIO ? "${radio_name}" : plays >= 0 ? fam::BACKDROPS[plays] : "";
+            put(id(q_line), plays == fam::RADIO && id(air) == 1 ? "Connecting to ${radio_name}..." : plays >= 0 ? on + (left > 0 ? " fades out in " + std::to_string(left) + (left == 1 ? " minute" : " minutes") : " is playing")
+                                : id(air) == 3 ? "Couldn't reach ${radio_name}. Try again later." : "Sleep sounds work without the internet.");
           } else if (page == 20) {
             put(lv_obj_get_child(id(t_climb), 0), id(climb) ? "Starts soft, gets louder: On" : "Starts soft, gets louder: Off");
             lv_obj_set_style_bg_color(id(t_climb), lv_color_hex(id(climb) ? 0x5B4E78 : 0x3A4B5E), LV_PART_MAIN);
-            lv_obj_t *all[] = {id(t_0), id(t_1), id(t_2), id(t_3), id(t_4), id(t_5)};
+            lv_obj_t *all[] = {id(t_0), id(t_1), id(t_2), id(t_3), id(t_4), id(t_5)}, *more[] = {id(w_0), id(w_1), id(w_2), id(w_3), id(w_5)};
+            static const int sounds[] = {fam::RAIN, fam::WAVES, fam::STREAM, fam::CRICKETS, fam::RADIO};
+            bool own = id(wake_with) >= 0;
             for (int i = 0; i < fam::TONE_COUNT; i++) {
               put(lv_obj_get_child(all[i], 0), fam::TONES[i]);
-              lv_obj_set_style_bg_color(all[i], lv_color_hex(i == id(tone) ? 0x2E7D4F : 0x1D4A73), LV_PART_MAIN);
+              lv_obj_set_style_bg_color(all[i], lv_color_hex(i == id(tone) && !own ? 0x2E7D4F : 0x1D4A73), LV_PART_MAIN);
             }
+            for (int i = 0; i < 5; i++) {
+              put(lv_obj_get_child(more[i], 0), sounds[i] == fam::RADIO ? "${radio_name} radio" : fam::BACKDROPS[sounds[i]]);
+              lv_obj_set_style_bg_color(more[i], lv_color_hex(sounds[i] == id(wake_with) ? 0x2E7D4F : 0x35538C), LV_PART_MAIN);
+            }
+            put(id(t_note), own ? std::string("Backup tone:\n") + fam::TONES[id(tone)] : "");
           } else if (page == 17) {
             put(id(u_line), id(fw_line).empty() ? "Not checked yet" : id(fw_line));
             put(id(u_net), id(net_line));
@@ -429,19 +462,24 @@ script:
               if (left < 0 || left > 10) { id(a_state) = 0; id(home).execute(); }
               else id(backlight).execute(id(n_light) + (int) ((600 - (left * 60 - t.second)) * (100 - id(n_light)) / 600));
             }
+            // Waking to the radio: have it ready before the time comes.
+            bool soon = id(wake_with) == fam::RADIO && id(online) && ((left == 1 && fresh && id(a_state) < 2) || (id(a_state) == 3 && s - id(a_since) >= 8 * 60));
+            if (soon && !id(early) && id(air) != 1 && id(air) != 2) id(tune_in).execute(true);
+            id(early) = soon;
             if (left == 0 && fresh && id(a_state) < 2) {
               id(a_state) = 2; id(a_since) = s;
-              id(backlight).execute(100); page_alarm(true); id(sound).execute(true);
+              id(backlight).execute(100); page_alarm(true); fam::backdrop.stop(true); id(sound).execute(true);
             }
             if (id(a_state) == 3 && s - id(a_since) >= 9 * 60) {
               id(a_state) = 2; id(a_since) = s;
-              id(backlight).execute(100); page_alarm(true); id(sound).execute(true);
+              id(backlight).execute(100); page_alarm(true); fam::backdrop.stop(true); id(sound).execute(true);
             }
             if (id(a_state) == 2 && s - id(a_since) >= 20 * 60) id(alarm_stop).execute();   // nobody is home
             size_t page = id(lv).get_current_page();
             bool night = fam::in_night(t.hour, id(n_from), id(n_to)) && millis() > id(peek_until);
             if (((page == 1 || page == 5 || page == 21) && night) || (page == 2 && !night)) id(home).execute();
           }
+          if (id(air) == 3 && fam::backdrop.playing() == fam::RADIO) fam::backdrop.stop();       // gave up on the station
           id(draw).execute();
 
   # Nothing leaves the clock for the first five seconds, so Undo really does take it back.
@@ -480,6 +518,35 @@ script:
           std::string key = id(notes).front()[4];
           id(notes).erase(id(notes).begin());
           id(note_done).execute(key);
+  # Sleep sounds and radio: -1 stops, and so does choosing the one that is playing.
+  - id: play
+    parameters: {what: int}
+    then:
+      - lambda: |-
+          bool same = what == fam::backdrop.playing();
+          if (what < 0 || same) { fam::backdrop.stop(); id(draw).execute(); return; }
+          if (what == fam::RADIO && !id(online)) { id(toast).execute(std::string("The radio needs Wi-Fi. Sleep sounds don't.")); return; }
+          id(tune_in).execute(what == fam::RADIO);
+          if (what == fam::RADIO) id(air) = 1;
+          fam::backdrop.start(what, id(play_vol), id(play_mins));
+          id(draw).execute();
+  # What to wake up to. Tapping one lets you hear it: a tone once, a sound for a few seconds.
+  - id: pick_wake
+    mode: restart
+    parameters: {sound: int, which: int}
+    then:
+      - lambda: |-
+          fam::backdrop.stop(true);
+          id(wake_with) = sound;
+          if (which >= 0) id(tone) = which;
+          if (sound < 0) id(chime).execute(fam::ALARM + id(tone), id(wake_vol));
+          else if (sound != fam::RADIO || id(online)) {
+            id(tune_in).execute(sound == fam::RADIO);
+            fam::backdrop.start(sound, id(wake_vol), 0);
+          }
+          id(draw).execute();
+      - delay: !lambda "return sound == fam::RADIO ? 15000 : 7000;"
+      - lambda: "if (sound >= 0 && id(lv).get_current_page() == 20) fam::backdrop.stop();"
   - id: heart_back
     then:
       - lambda: |-
@@ -753,7 +820,7 @@ lvgl:
         - obj: {styles: plain, x: 0, y: 236, width: 360, height: 84, on_click: [{lambda: "id(go).execute(id(has_wifi) && !id(offline) ? 4 : 14);"}]}
         - obj: {styles: plain, x: 360, y: 236, width: 120, height: 84, on_click: {script.execute: {id: go, page: 7}}}
         # Out of the box only: gone once Wi-Fi is set up or turned down.
-        - button: {id: c_setup, styles: btn, hidden: true, x: 306, y: 13, width: 156, height: 40, radius: 20, bg_color: 0xFFFFFF, bg_opa: 22%, ext_click_area: 12, widgets: [{label: {text: "Set up Wi-Fi", align: CENTER, text_font: f_small}}], on_click: {script.execute: setup_wifi}}
+        - button: {id: c_setup, styles: btn, hidden: true, x: 306, y: 13, width: 156, height: 40, radius: 20, bg_color: 0xFFFFFF, bg_opa: 22%, ext_click_area: 12, widgets: [{label: {id: c_pill, text: "Set up Wi-Fi", align: CENTER, text_font: f_small}}], on_click: [{lambda: "if (fam::backdrop.playing() >= 0) id(play).execute(-1); else id(setup_wifi).execute();"}]}
 
     - id: pg_night   # 2
       bg_color: 0x000000
@@ -761,6 +828,7 @@ lvgl:
       widgets:
         - label: {id: d_time, text: "", align: CENTER, y: -14, text_font: f_night, text_letter_space: -3, text_color: 0xC0401A}
         - label: {id: d_alarm, text: "", align: BOTTOM_MID, y: -24, text_color: 0xA03818}
+        - button: {id: d_stop, styles: btn, hidden: true, align: TOP_MID, y: 14, width: 150, height: 44, bg_opa: TRANSP, ext_click_area: 14, widgets: [{label: {text: "Stop sound", align: CENTER, text_color: 0x8A3014}}], on_click: {script.execute: {id: play, what: -1}}}
       on_click:
         - lambda: |-
             id(peek_until) = millis() + 15000;
@@ -884,38 +952,39 @@ lvgl:
         - button:
             styles: btn
             x: 20
-            y: 78
+            y: 74
             width: ${212 if peer2_id else 440}
-            height: 104
+            height: 78
             widgets: [{label: {text: "Message\n${peer1_name}", align: CENTER, text_align: CENTER, text_font: f_head}}]
             on_click: [{lambda: "id(send_to) = 0; lv_label_set_text(id(m_to), \"To ${peer1_name}\");"}, {script.execute: {id: go, page: 8}}]
         - button:
             styles: btn
             x: 248
-            y: 78
+            y: 74
             hidden: ${not peer2_id}
             width: 212
-            height: 104
+            height: 78
             widgets: [{label: {text: "Message\n${peer2_name}", align: CENTER, text_align: CENTER, text_font: f_head}}]
             on_click: [{lambda: "id(send_to) = 1; lv_label_set_text(id(m_to), \"To ${peer2_name}\");"}, {script.execute: {id: go, page: 8}}]
         - button:
             styles: btn
             x: 20
-            y: 198
+            y: 162
             width: 212
-            height: 104
+            height: 66
             bg_color: 0x2F6B5B
             widgets: [{label: {text: "Lake house", align: CENTER, text_font: f_head}}]
             on_click: {script.execute: {id: go, page: 10}}
         - button:
             styles: btn
             x: 248
-            y: 198
+            y: 162
             width: 212
-            height: 104
+            height: 66
             bg_color: 0x5B4E78
             widgets: [{label: {text: "Alarm", align: CENTER, text_font: f_head}}]
             on_click: {script.execute: {id: go, page: 7}}
+        - button: {styles: btn, x: 20, y: 238, width: 440, height: 66, bg_color: 0x35538C, widgets: [{label: {text: "Sleep sounds and radio", align: CENTER, text_font: f_head}}], on_click: {script.execute: {id: go, page: 23}}}
 
     - id: pg_set     # 7
       bg_color: 0x0F2136
@@ -1154,6 +1223,7 @@ lvgl:
               - label: {id: z_four, text: "Updates", align: CENTER, y: -12}
               - label: {id: z_upd, text: "", align: CENTER, y: 14, width: 196, text_align: CENTER, long_mode: DOT, styles: soft}
             on_click: [{lambda: "id(go).execute(17);"}]
+        - button: {id: z_snd, styles: btn, hidden: true, x: 248, y: 234, width: 212, height: 70, bg_color: 0x35538C, widgets: [{label: {text: "Sleep sounds", align: CENTER}}], on_click: {script.execute: {id: go, page: 23}}}
         - button:
             id: z_msg
             styles: btn
@@ -1271,7 +1341,7 @@ lvgl:
         - button: {styles: btn, x: 224, y: 184, width: 64, height: 48, widgets: [{label: {text: "-", align: CENTER, text_font: f_head}}], on_click: [{lambda: "id(wake_vol) = std::max(20, id(wake_vol) - 10); id(chime).execute(fam::ALARM + id(tone), id(wake_vol)); id(draw).execute();"}]}
         - label: {id: y_vol, text: "", x: 292, y: 196, width: 100, text_align: CENTER}
         - button: {styles: btn, x: 396, y: 184, width: 64, height: 48, widgets: [{label: {text: "+", align: CENTER, text_font: f_head}}], on_click: [{lambda: "id(wake_vol) = std::min(100, id(wake_vol) + 10); id(chime).execute(fam::ALARM + id(tone), id(wake_vol)); id(draw).execute();"}]}
-        - label: {text: "Alarm tone", x: 22, y: 252}
+        - label: {text: "Wake up to", x: 22, y: 252}
         - button: {styles: btn, x: 224, y: 240, width: 236, height: 48, widgets: [{label: {id: y_tone, text: "", align: CENTER}}], on_click: {script.execute: {id: go, page: 20}}}
         - label: {text: "Chimes are silent during night hours. The alarm isn't.", x: 22, y: 295, styles: soft}
 
@@ -1279,21 +1349,27 @@ lvgl:
       bg_color: 0x0F2136
       scrollable: false
       widgets:
-        - label: {text: "Alarm tone", x: 22, y: 20, styles: head}
+        - label: {text: "Wake up to", x: 22, y: 20, styles: head}
+        - label: {id: t_note, text: "", x: 324, y: 224, width: 136, text_align: CENTER, styles: soft}
         - button: {<<: *back}
-        - button: {id: t_0, styles: btn, x: 20, y: 72, width: 212, height: 56, widgets: [{label: {text: "", align: CENTER}}], on_click: [{lambda: "id(tone) = 0; id(chime).execute(fam::ALARM + 0, id(wake_vol)); id(draw).execute();"}]}
-        - button: {id: t_1, styles: btn, x: 248, y: 72, width: 212, height: 56, widgets: [{label: {text: "", align: CENTER}}], on_click: [{lambda: "id(tone) = 1; id(chime).execute(fam::ALARM + 1, id(wake_vol)); id(draw).execute();"}]}
-        - button: {id: t_2, styles: btn, x: 20, y: 136, width: 212, height: 56, widgets: [{label: {text: "", align: CENTER}}], on_click: [{lambda: "id(tone) = 2; id(chime).execute(fam::ALARM + 2, id(wake_vol)); id(draw).execute();"}]}
-        - button: {id: t_3, styles: btn, x: 248, y: 136, width: 212, height: 56, widgets: [{label: {text: "", align: CENTER}}], on_click: [{lambda: "id(tone) = 3; id(chime).execute(fam::ALARM + 3, id(wake_vol)); id(draw).execute();"}]}
-        - button: {id: t_4, styles: btn, x: 20, y: 200, width: 212, height: 56, widgets: [{label: {text: "", align: CENTER}}], on_click: [{lambda: "id(tone) = 4; id(chime).execute(fam::ALARM + 4, id(wake_vol)); id(draw).execute();"}]}
-        - button: {id: t_5, styles: btn, x: 248, y: 200, width: 212, height: 56, widgets: [{label: {text: "", align: CENTER}}], on_click: [{lambda: "id(tone) = 5; id(chime).execute(fam::ALARM + 5, id(wake_vol)); id(draw).execute();"}]}
+        - button: {id: t_0, styles: btn, x: 20, y: 70, width: 143, height: 44, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: pick_wake, sound: -1, which: 0}}}
+        - button: {id: t_1, styles: btn, x: 169, y: 70, width: 143, height: 44, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: pick_wake, sound: -1, which: 1}}}
+        - button: {id: t_2, styles: btn, x: 318, y: 70, width: 143, height: 44, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: pick_wake, sound: -1, which: 2}}}
+        - button: {id: t_3, styles: btn, x: 20, y: 120, width: 143, height: 44, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: pick_wake, sound: -1, which: 3}}}
+        - button: {id: t_4, styles: btn, x: 169, y: 120, width: 143, height: 44, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: pick_wake, sound: -1, which: 4}}}
+        - button: {id: t_5, styles: btn, x: 318, y: 120, width: 143, height: 44, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: pick_wake, sound: -1, which: 5}}}
+        - button: {id: w_0, styles: btn, x: 20, y: 170, width: 143, height: 44, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: pick_wake, sound: 0, which: -1}}}
+        - button: {id: w_1, styles: btn, x: 169, y: 170, width: 143, height: 44, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: pick_wake, sound: 1, which: -1}}}
+        - button: {id: w_2, styles: btn, x: 318, y: 170, width: 143, height: 44, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: pick_wake, sound: 2, which: -1}}}
+        - button: {id: w_3, styles: btn, x: 20, y: 220, width: 143, height: 44, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: pick_wake, sound: 3, which: -1}}}
+        - button: {id: w_5, styles: btn, x: 169, y: 220, width: 143, height: 44, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: pick_wake, sound: 5, which: -1}}}
         - button:
             id: t_climb
             styles: btn
             x: 20
-            y: 266
+            y: 274
             width: 440
-            height: 46
+            height: 40
             widgets: [{label: {text: "", align: CENTER}}]
             on_click: [{lambda: "id(climb) = !id(climb); id(draw).execute();"}]
 
@@ -1318,3 +1394,36 @@ lvgl:
         - label: {text: "Send a picture", x: 22, y: 20, styles: head}
         - button: {<<: *back, id: g_more, x: -120, widgets: [{label: {text: "More", align: CENTER}}], on_click: [{lambda: "fam::turn_picker(fam::choice_page + 1);"}]}
         - button: {<<: *back, widgets: [{label: {text: "Cancel", align: CENTER}}], on_click: {script.execute: {id: go, page: 8}}}
+
+    # What plays for a while: sleep sounds and the radio.
+    - id: pg_play    # 23
+      bg_color: 0x0F2136
+      scrollable: false
+      widgets:
+        - label: {text: "Sleep sounds and radio", x: 22, y: 20, styles: head}
+        - button: {<<: *back}
+        - button: {id: q_0, styles: btn, x: 20, y: 74, width: 143, height: 60, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: play, what: 0}}}
+        - button: {id: q_1, styles: btn, x: 169, y: 74, width: 143, height: 60, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: play, what: 1}}}
+        - button: {id: q_2, styles: btn, x: 318, y: 74, width: 143, height: 60, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: play, what: 2}}}
+        - button: {id: q_3, styles: btn, x: 20, y: 142, width: 143, height: 60, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: play, what: 3}}}
+        - button: {id: q_4, styles: btn, x: 169, y: 142, width: 143, height: 60, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: play, what: 4}}}
+        - button: {id: q_5, styles: btn, x: 318, y: 142, width: 143, height: 60, widgets: [{label: {text: "", align: CENTER}}], on_click: {script.execute: {id: play, what: 5}}}
+        - button: {styles: btn, x: 20, y: 220, width: 60, height: 52, widgets: [{label: {text: "-", align: CENTER, text_font: f_head}}], on_click: [{lambda: "id(play_vol) = std::max(10, id(play_vol) - 10); fam::backdrop.set_volume(id(play_vol)); id(draw).execute();"}]}
+        - label: {id: q_vol, text: "", x: 82, y: 235, width: 66, text_align: CENTER}
+        - button: {styles: btn, x: 150, y: 220, width: 60, height: 52, widgets: [{label: {text: "+", align: CENTER, text_font: f_head}}], on_click: [{lambda: "id(play_vol) = std::min(100, id(play_vol) + 10); fam::backdrop.set_volume(id(play_vol)); id(draw).execute();"}]}
+        - button:
+            styles: btn
+            x: 224
+            y: 220
+            width: 236
+            height: 52
+            widgets: [{label: {id: q_time, text: "", align: CENTER}}]
+            on_click:
+              - lambda: |-
+                  static const int choices[] = {15, 30, 45, 60, 90, 0};
+                  int i = 0;
+                  while (i < 5 && choices[i] != id(play_mins)) i++;
+                  id(play_mins) = choices[(i + 1) % 6];
+                  fam::backdrop.set_timer(id(play_mins));
+                  id(draw).execute();
+        - label: {id: q_line, text: "", x: 22, y: 286, styles: soft}

@@ -1,0 +1,6 @@
+# Mom and Dad's clock with whatever is still being tried out. It follows its own updates, so the real clock never gets
+# these. When a version has proven itself, the last update sent here is the normal build, which switches it back.
+substitutions:
+  channel: momdad-test
+packages:
+  clock: !include mom-and-dad.yaml

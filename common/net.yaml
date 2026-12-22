@@ -118,7 +118,7 @@ mqtt:
 update:
   - platform: http_request
     id: new_version
-    source: "${updates}/${my_id}.manifest.json"
+    source: "${updates}/${channel}.manifest.json"
     update_interval: never
     on_update_available:
       - if:
@@ -146,6 +146,9 @@ interval:
     then:
       - lambda: |-
           size_t page = id(lv).get_current_page();
+          // The radio follows what the clock is playing: off once that has faded out, for whatever reason.
+          if (fam::radio.state() != fam::RadioPlayer::OFF && fam::radio.state() != fam::RadioPlayer::FAILED && !fam::backdrop.on_air() && !fam::backdrop.busy() && !id(early)) fam::radio.stop();
+          id(air) = (int) fam::radio.state();
           if (page == 17) id(net_line) = fam::wifi_notes.line(id(wlan).is_disabled(), id(online), id(wifi_name));
           // Securing the message connection is the heaviest thing the clock does. Not while the welcome tone plays.
           if (id(mq_wait) && ((!id(greet) && !fam::player.busy()) || millis() > 70000)) {
@@ -165,17 +168,18 @@ interval:
   - interval: 1h
     then:
       - if:
-          condition: {lambda: "auto t = id(now).now(); return id(k_auto) && !id(offline) && t.is_valid() && t.hour == 3;"}
+          condition: {lambda: "auto t = id(now).now(); return id(k_auto) && !id(offline) && t.is_valid() && t.hour == 3 && !fam::backdrop.busy();"}
           then: [{script.execute: check_update}]
 
 esphome:
-  includes: ["<sys/time.h>", common/wifi_notes.h]
+  includes: ["<sys/time.h>", common/wifi_notes.h, common/radio.h]
   project: {name: benjonesco.family-clock, version: "${version}"}
   on_boot:
     priority: -50      # after the message service has started up
     then:
       - lambda: |-
           fam::wifi_notes.listen();
+          fam::backdrop.radio = [](int16_t *out, int n) { return fam::radio.read(out, n); };
           id(use_zone).execute();
           id(chip).read_time();        // the right time straight away, before Wi-Fi
           id(wlan).set_keep_scan_results(true);
@@ -201,6 +205,9 @@ script:
             root["name"] = "${owner}";
             root["text"] = text;
             if (!code.empty()) root["show"] = code;
+  - id: tune_in
+    parameters: {want: bool}
+    then: [{lambda: 'if (want) fam::radio.start("${radio_url}"); else fam::radio.stop();'}]
   - id: publish_visit
     parameters: {body: string}
     then:

@@ -12,7 +12,16 @@ No passwords, towns or server addresses belong in this repository. Those are typ
 
 A message can carry a picture: `"show": "heart"` (or hug, night, morning, thinking, laugh, coffee, birthday, snow, well, miss, thanks, congrats, christmas) next to its `text`. The pictures are drawn by `common/show.h` and stay up until cleared. A clock that doesn't know a picture shows the text.
 
+## Sleep sounds and radio
+
+`common/backdrop.h` makes the sleep sounds as they play. `common/radio.h` plays an internet station; its name and address are in `common/people.yaml`. The clock contacts that station's server only while the radio plays or is about to wake someone. The decoder is Espressif's `esp_audio_codec`, licensed for use on Espressif chips.
+
+If the clock wakes someone with a sound or the radio, the chosen alarm tone takes over after a few seconds of silence, or after five minutes without an answer.
+
 ## Updates
+
+`mom-and-dad-test.yaml` builds a trial version that follows its own update file, so the real clock never gets it.
+
 
 Each clock reads `updates/<clock>.manifest.json` on the main branch at 3 AM, and when someone taps Settings, Updates, Check now. If the version there differs from its own, it installs the program next to it. So a push to `updates/` reaches the clocks: test it on the spare board first.
 

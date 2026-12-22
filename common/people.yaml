@@ -2,5 +2,9 @@
 substitutions:
   peer2_id: ""        # a second person to message, optional
   peer2_name: ""
-  version: "1.0.13"
+  version: "1.1.0"
+  channel: ${my_id}   # which of the updates this clock follows; a test build has its own
+  # The station's own stream, from its website. If it moves, change it here and send an update.
+  radio_name: WNCW
+  radio_url: https://wncw-live-a.edge.audiocdn.com/6286_56k.aac
   updates: https://raw.githubusercontent.com/Benjonesco/family-clocks/main/updates

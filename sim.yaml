@@ -42,6 +42,9 @@ script:
   - id: publish_note
     parameters: {to: string, text: string, code: string}
     then: [{lambda: 'ESP_LOGI("sim", "note to %s: %s [%s]", to.c_str(), text.c_str(), code.c_str());'}]
+  - id: tune_in
+    parameters: {want: bool}
+    then: [{lambda: 'ESP_LOGI("sim", "radio %s", want ? "on" : "off"); id(air) = want ? 2 : 0;'}]
   - id: publish_visit
     parameters: {body: string}
     then:

@@ -238,10 +238,56 @@ esphome:
           id(note_in).execute(std::string("Ben"), std::string("x"), std::string("hug"), std::string("ben-hug2"));
           ESP_LOGI("test", "a hug is showing (want 21): %d", (int) id(lv).get_current_page());
       - lambda: |-
-          // Alarm for this very minute, over the picture
+          // Sleep sounds and radio
+          id(clear_note).execute();
+          id(online) = true;
+          id(go).execute(23); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("play.bmp", 0, 0);
+          lv_obj_send_event(id(q_0), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "rain (want 0): %d", fam::backdrop.playing());
+          lv_obj_send_event(id(q_0), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "tapped again stops (want -1): %d", fam::backdrop.playing());
+          lv_obj_send_event(id(q_5), LV_EVENT_CLICKED, nullptr); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("play_radio.bmp", 0, 0);
+          ESP_LOGI("test", "radio (want 5): %d", fam::backdrop.playing());
+          id(go).execute(1); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("play_clock.bmp", 0, 0);
+          id(go).execute(2); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("play_night.bmp", 0, 0);
+          lv_obj_send_event(id(d_stop), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "stopped from the night page (want -1): %d", fam::backdrop.playing());
+          id(play).execute(5); id(air) = 3; id(tick).execute();
+          ESP_LOGI("test", "gave up on the station (want -1): %d", fam::backdrop.playing());
+          id(go).execute(6); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("menu3.bmp", 0, 0);
+          int bad = 0; lv_label_set_text(id(c_date), "Wed, Sep 28"); lv_label_set_text(id(c_pill), "Stop sound"); lv_obj_set_hidden(id(c_setup), false);
+          for (int m = 1; m < 1440; m++) {
+            id(place).execute(m); lv_obj_update_layout(id(c_sky));
+            lv_area_t d, l, b; lv_obj_get_coords(id(c_date), &d); lv_obj_get_coords(id(c_logo), &l); lv_obj_get_coords(id(c_setup), &b);
+            if ((d.x2 + 6 > l.x1 && d.x1 < l.x2 + 6) || (d.x2 + 6 > b.x1 && d.x1 < b.x2 + 6)) bad++;
+          }
+          ESP_LOGI("test", "top row overlaps while playing (want 0): %d", bad);
+          id(play).execute(0);
+          id(go).execute(1);
+          id(note_in).execute(std::string("Ben"), std::string("x"), std::string("hug"), std::string("ben-hug3"));
+      - lambda: |-
+          // Waking to the radio: chosen, and fetched a minute before it is needed.
+          id(go).execute(20);
+          lv_obj_send_event(id(w_5), LV_EVENT_CLICKED, nullptr);
+          lv_refr_now(nullptr); id(screen).take_snapshot_or_log("wake.bmp", 0, 0);
+          ESP_LOGI("test", "wake with (want 5), sampling (want 5), tone kept (want 3): %d %d %d", id(wake_with), fam::backdrop.playing(), id(tone));
+          id(go).execute(1);
+          ESP_LOGI("test", "sample over (want -1): %d", fam::backdrop.playing());
+          auto t = id(now).now(); int min = id(alarm_min); bool on = id(alarm_on);
+          id(air) = 0; id(alarm_on) = true; id(alarm_rep) = 0; id(a_done) = 0; id(alarm_min) = (t.hour * 60 + t.minute + 1) % 1440;
+          ESP_LOGI("test", "radio on, once, follows");
+          id(tick).execute(); id(tick).execute();
+          ESP_LOGI("test", "early (want 1): %d", id(early));
+          id(alarm_min) = min; id(tick).execute();
+          ESP_LOGI("test", "early (want 0): %d", id(early));
+          lv_obj_send_event(id(w_0), LV_EVENT_CLICKED, nullptr); lv_obj_send_event(id(t_3), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "back to a tone (want -1 -1): %d %d", id(wake_with), fam::backdrop.playing());
+          id(alarm_on) = on; id(play).execute(0);
+      - lambda: |-
+          // Alarm for this very minute, over the picture and the rain
           auto t = id(now).now();
           id(alarm_min) = t.hour * 60 + t.minute; id(a_done) = 0; id(tick).execute();
-          ESP_LOGI("test", "ringing state (want 2): %d", id(a_state));
+          ESP_LOGI("test", "ringing state (want 2), rain gone (want -1): %d %d", id(a_state), fam::backdrop.playing());
       - delay: 200ms
       - snapshot.take: {id: screen, filename: alarm.bmp}
       - lambda: |-
