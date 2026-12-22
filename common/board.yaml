@@ -163,7 +163,7 @@ script:
       - lambda: |-
           id(k_town) = ""; id(k_tz) = ""; id(k_lat) = 0; id(k_lon) = 0;
           id(has_wifi) = false; id(offline) = false; id(alarm_on) = false; id(trouble) = "";
-          id(notes).clear();
+          while (!id(notes).empty()) id(drop_note).execute();
           id(wlan).save_wifi_sta("", "");
           global_preferences->sync();
       - delay: 200ms

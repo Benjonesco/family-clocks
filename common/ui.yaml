@@ -1,14 +1,17 @@
 # Screens and behaviour shared by every family clock. No hardware and no internet in this file:
 # board.yaml (the real clock) and sim.yaml (a window on a PC) each supply the scripts it calls:
-#   backlight(pct)  sound(on)  chime(what, loudness)  publish_note(to, text)  publish_visit(json)
+#   backlight(pct)  sound(on)  chime(what, loudness)  publish_note(to, text, code)  publish_visit(json)  note_done(key)
 esphome:
   includes:
     - common/clock.h
     - common/keys.h
     - common/sounds.h
+    - common/show.h
   on_boot:
     priority: -100
     then:
+      - lambda: |-
+          fam::build_picker(id(pg_pics)->obj, id(f_small).get_lv_font(), [](int i) { id(send_note).execute(fam::picture_words(i, "${owner}"), std::string(fam::PICTURES[i].code)); });
       # The screen comes first: draw the welcome, then light it up. The radio waits until the next page is showing,
       # because switching it on holds everything else up for a moment.
       - delay: 150ms
@@ -82,7 +85,7 @@ globals:
   - {id: wx_rise, type: int, initial_value: "450"}
   - {id: wx_set, type: int, initial_value: "1050"}
   # Notes waiting to be read: who, text, time
-  - {id: notes, type: "std::vector<std::array<std::string, 3>>"}
+  - {id: notes, type: "std::vector<std::array<std::string, 5>>"}     # who, text, when, picture code, id
   - {id: send_to, type: int, initial_value: "0"}
   # Lake house
   - {id: lake_at, type: time_t, initial_value: "0"}
@@ -91,6 +94,7 @@ globals:
   - {id: v_nights, type: int, initial_value: "2"}
   - {id: wait_to, type: int, initial_value: "0"}   # the message waiting out its five seconds
   - {id: wait_text, type: std::string}
+  - {id: wait_code, type: std::string}
   - {id: undo, type: int, initial_value: "0"}      # what the Undo button would call off: 1 a message, 2 a visit
   - {id: v_wait, type: bool, initial_value: "false"}
   - {id: p_shown, type: int, initial_value: "3000"}
@@ -136,11 +140,26 @@ script:
       - lambda: |-
           if (id(notes).empty()) return;
           auto &n = id(notes).front();
+          bool reply = n[0] == "${peer1_name}" || (*"${peer2_id}" && n[0] == "${peer2_name}");
+          std::string from = "From " + n[0] + (n[2].empty() ? "" : ", " + n[2]);
+          int what = fam::picture(n[3]);
+          if (what >= 0) {
+            lv_label_set_text(id(j_who), from.c_str());
+            lv_label_set_text(id(j_text), n[1].c_str());
+            lv_obj_set_style_text_font(id(j_text), n[1].size() > 34 ? id(f_text).get_lv_font() : id(f_head).get_lv_font(), LV_PART_MAIN);
+            lv_obj_set_hidden(id(j_heart), !reply);
+            lv_obj_set_x(id(j_clear), reply ? 248 : 20);
+            lv_obj_set_width(id(j_clear), reply ? 212 : 440);
+            lv_obj_set_style_bg_color(id(pg_show)->obj, lv_color_hex(fam::PICTURES[what].back), LV_PART_MAIN);
+            fam::show.begin(id(j_stage), what);
+            id(backlight).execute(id(d_light));
+            id(go).execute(21);
+            return;
+          }
           lv_label_set_text(id(n_text), n[1].c_str());
           lv_obj_set_style_text_font(id(n_text), n[1].size() > 90 ? id(f_text).get_lv_font() : id(f_head).get_lv_font(), LV_PART_MAIN);
-          lv_label_set_text(id(n_who), ("From " + n[0] + (n[2].empty() ? "" : ", " + n[2])).c_str());
+          lv_label_set_text(id(n_who), from.c_str());
           // A heart back is offered only to people this clock can message.
-          bool reply = n[0] == "${peer1_name}" || (*"${peer2_id}" && n[0] == "${peer2_name}");
           lv_obj_set_hidden(id(n_heart), !reply);
           lv_obj_set_x(id(n_close), reply ? 268 : 26);
           lv_obj_set_width(id(n_close), reply ? 186 : 428);
@@ -149,13 +168,22 @@ script:
 
   # A message has arrived. At night it waits silently until morning.
   - id: note_in
-    parameters: {who: string, text: string}
+    parameters: {who: string, text: string, code: string, key: string}
     then:
       - lambda: |-
+          for (auto &n : id(notes)) if (n[4] == key) return;
           auto t = id(now).now();
-          std::string when = t.is_valid() ? fam::clock12(t.hour, t.minute, true) : "";
-          if (id(notes).size() >= 8) id(notes).erase(id(notes).begin());
-          id(notes).push_back({fam::printable(who, 24), fam::printable(text, 160), when});
+          // The id ends in the time it was sent, which matters when the clock was off or restarted since.
+          size_t dash = key.rfind('-');
+          long long sent = dash == std::string::npos ? 0 : atoll(key.c_str() + dash + 1);
+          if (sent > 100000000000LL) sent /= 1000;
+          std::string when;
+          if (t.is_valid()) {
+            auto s = sent > 1700000000 && sent < t.timestamp ? ESPTime::from_epoch_local((time_t) sent) : t;
+            when = (s.day_of_year == t.day_of_year ? "" : s.strftime("%b ") + std::to_string(s.day_of_month) + ", ") + fam::clock12(s.hour, s.minute, true);
+          }
+          if (id(notes).size() >= 8) id(drop_note).execute();
+          id(notes).push_back({fam::printable(who, 24), fam::printable(text, 160), when, code, key});
           size_t page = id(lv).get_current_page();
           if (page == 1) { id(chime).execute(1, id(soft_vol)); id(show_note).execute(); }
 
@@ -193,6 +221,11 @@ script:
             }
           }
           lv_obj_set_hidden(id(o_undo), id(undo) == 0);
+          if (page == 21) {
+            put(id(j_time), ok ? fam::clock12(t.hour, t.minute, true) : "");
+            for (lv_obj_t *o : {id(j_who), id(j_time), id(j_text)}) lv_obj_set_style_translate_x(o, fam::show.dx(), LV_PART_MAIN);
+            for (lv_obj_t *o : {id(j_who), id(j_time)}) lv_obj_set_style_translate_y(o, fam::show.dy(), LV_PART_MAIN);
+          }
           if (page == 0) {
             put(id(b_wifi), "");
           } else if (page == 1) {
@@ -407,14 +440,14 @@ script:
             if (id(a_state) == 2 && s - id(a_since) >= 20 * 60) id(alarm_stop).execute();   // nobody is home
             size_t page = id(lv).get_current_page();
             bool night = fam::in_night(t.hour, id(n_from), id(n_to)) && millis() > id(peek_until);
-            if ((page == 1 && night) || (page == 2 && !night)) id(home).execute();
+            if (((page == 1 || page == 5 || page == 21) && night) || (page == 2 && !night)) id(home).execute();
           }
           id(draw).execute();
 
   # Nothing leaves the clock for the first five seconds, so Undo really does take it back.
   - id: send_note
     mode: restart
-    parameters: {text: string}
+    parameters: {text: string, code: string}
     then:
       - lambda: |-
           static const char *ids[] = {"${peer1_id}", "${peer2_id}"};
@@ -422,9 +455,10 @@ script:
           std::string clean = fam::printable(text, 160);
           if (clean.empty() || ids[id(send_to)][0] == 0) return;
           if (!id(msg_up)) { id(toast).execute(std::string("Messages aren't connected right now. Not sent.")); return; }
-          if (id(undo) == 1) id(publish_note).execute(ids[id(wait_to)], id(wait_text));   // one is still waiting: let it go first
+          if (id(undo) == 1) id(publish_note).execute(ids[id(wait_to)], id(wait_text), id(wait_code));   // one is still waiting: let it go first
           id(wait_to) = id(send_to);
           id(wait_text) = clean;
+          id(wait_code) = code;
           id(toast).stop();
           id(undo) = 1;
           lv_label_set_text(id(o_text), (std::string("Sending to ") + names[id(send_to)] + "...").c_str());
@@ -437,8 +471,28 @@ script:
           if (id(undo) != 1) return;
           id(undo) = 0;
           bool sent = id(msg_up);
-          if (sent) id(publish_note).execute(ids[id(wait_to)], id(wait_text));
+          if (sent) id(publish_note).execute(ids[id(wait_to)], id(wait_text), id(wait_code));
           if (looking || !sent) id(toast).execute(sent ? std::string("Sent to ") + names[id(wait_to)] : std::string("The connection dropped. Not sent."));
+  - id: drop_note
+    then:
+      - lambda: |-
+          if (id(notes).empty()) return;
+          std::string key = id(notes).front()[4];
+          id(notes).erase(id(notes).begin());
+          id(note_done).execute(key);
+  - id: heart_back
+    then:
+      - lambda: |-
+          if (id(notes).empty()) return;
+          std::string who = id(notes).front()[0];
+          id(drop_note).execute();
+          id(send_to) = who == "${peer1_name}" ? 0 : 1;
+          id(send_note).execute(fam::picture_words(0, "${owner}"), std::string("heart"));
+  - id: clear_note
+    then:
+      - lambda: |-
+          id(drop_note).execute();
+          id(home).execute();
   - id: take_back
     then:
       - lambda: |-
@@ -541,7 +595,7 @@ script:
     then:
       - lambda: |-
           std::string text = lv_textarea_get_text(id(k_box));
-          if (id(k_mode) == 0) { id(send_note).execute(text); return; }
+          if (id(k_mode) == 0) { id(send_note).execute(text, std::string()); return; }
           if (id(k_mode) == 1) { id(join_wifi).execute(id(join_ssid), text); return; }
           text = fam::printable(text, 64);
           if (text.empty()) return;
@@ -641,7 +695,7 @@ lvgl:
       then:
         - lambda: |-
             size_t p = id(lv).get_current_page();
-            if (p == 4 || (p >= 6 && p != 13)) id(home).execute();
+            if (p == 4 || (p >= 6 && p != 13 && p != 21)) id(home).execute();
   style_definitions:
     - {id: plain, pad_all: 0, border_width: 0, radius: 0, bg_opa: TRANSP}
     - {id: btn, bg_color: 0x1D4A73, bg_opa: COVER, radius: 18, border_width: 0, shadow_width: 0, text_color: 0xFFFFFF, pad_all: 6}
@@ -798,12 +852,7 @@ lvgl:
             bg_color: 0x104579
             widgets: [{label: {text: "Send a heart back", align: CENTER}}]
             on_click:
-              - lambda: |-
-                  if (id(notes).empty()) return;
-                  std::string who = id(notes).front()[0];
-                  id(notes).erase(id(notes).begin());
-                  id(send_to) = who == "${peer1_name}" ? 0 : 1;
-                  id(send_note).execute(std::string("${owner} sent you a heart"));
+              - script.execute: heart_back
         - button:
             id: n_close
             styles: btn
@@ -814,9 +863,7 @@ lvgl:
             bg_color: 0xD8D2C4
             widgets: [{label: {text: "Delete", align: CENTER, text_color: 0x104579}}]
             on_click:
-              - lambda: |-
-                  if (!id(notes).empty()) id(notes).erase(id(notes).begin());
-                  id(home).execute();
+              - script.execute: clear_note
 
     - id: pg_menu    # 6
       bg_color: 0x0F2136
@@ -925,12 +972,21 @@ lvgl:
               - lambda: |-
                   uint32_t n = lv_buttonmatrix_get_selected_button(id(m_quick)->obj);
                   if (n == LV_BUTTONMATRIX_BUTTON_NONE) return;
-                  id(send_note).execute(std::string(lv_buttonmatrix_get_button_text(id(m_quick)->obj, n)));
+                  id(send_note).execute(std::string(lv_buttonmatrix_get_button_text(id(m_quick)->obj, n)), std::string());
+        - button:
+            styles: btn
+            x: 248
+            y: 252
+            width: 212
+            height: 52
+            bg_color: 0xF0A35E
+            widgets: [{label: {text: "Send a picture", align: CENTER, text_color: 0x0F2136}}]
+            on_click: {script.execute: {id: go, page: 22}}
         - button:
             styles: btn
             x: 20
             y: 252
-            width: 440
+            width: 212
             height: 52
             bg_color: 0x5B4E78
             widgets: [{label: {text: "Write your own", align: CENTER}}]
@@ -1240,3 +1296,24 @@ lvgl:
             height: 46
             widgets: [{label: {text: "", align: CENTER}}]
             on_click: [{lambda: "id(climb) = !id(climb); id(draw).execute();"}]
+
+    # A picture somebody sent. It stays, moving gently, until it is cleared; an alarm always comes first.
+    - id: pg_show    # 21
+      bg_color: 0x3A0F24
+      scrollable: false
+      on_click: {script.execute: clear_note}
+      widgets:
+        - obj: {id: j_stage, styles: plain, x: 0, y: 24, width: 480, height: 178, clickable: false, scrollable: false}
+        - label: {id: j_who, text: "", x: 24, y: 12, text_font: f_small, text_opa: 75%}
+        - label: {id: j_time, text: "", align: TOP_RIGHT, x: -24, y: 12, text_font: f_small, text_opa: 75%}
+        - label: {id: j_text, text: "", align: TOP_MID, y: 204, width: 440, height: 52, text_align: CENTER, long_mode: DOT, text_font: f_head}
+        - button: {id: j_heart, styles: btn, x: 20, y: 262, width: 212, height: 46, bg_color: 0xFFFFFF, bg_opa: 20%, widgets: [{label: {text: "Send a heart back", align: CENTER}}], on_click: {script.execute: heart_back}}
+        - button: {id: j_clear, styles: btn, x: 248, y: 262, width: 212, height: 46, bg_color: 0xFFFFFF, bg_opa: 20%, widgets: [{label: {text: "Clear", align: CENTER}}], on_click: {script.execute: clear_note}}
+
+    # The pictures to choose from; the buttons are made in show.h.
+    - id: pg_pics    # 22
+      bg_color: 0x0F2136
+      scrollable: false
+      widgets:
+        - label: {text: "Send a picture", x: 22, y: 20, styles: head}
+        - button: {<<: *back, widgets: [{label: {text: "Cancel", align: CENTER}}], on_click: {script.execute: {id: go, page: 8}}}

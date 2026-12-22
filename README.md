@@ -8,6 +8,10 @@ Software for our family's nightstand clocks: time, alarm, weather, barometer, no
 
 No passwords, towns or server addresses belong in this repository. Those are typed in on the clock and stay in its memory through every update.
 
+## Messages
+
+A message can carry a picture: `"show": "heart"` (or hug, night, morning, thinking, laugh, coffee, birthday, snow) next to its `text`. The pictures are drawn by `common/show.h` and stay up until cleared. A clock that doesn't know a picture shows the text.
+
 ## Updates
 
 Each clock reads `updates/<clock>.manifest.json` on the main branch at 3 AM, and when someone taps Settings, Updates, Check now. If the version there differs from its own, it installs the program next to it. So a push to `updates/` reaches the clocks: test it on the spare board first.

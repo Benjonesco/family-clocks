@@ -36,9 +36,12 @@ script:
   - id: chime
     parameters: {what: int, loudness: int}
     then: [{lambda: 'ESP_LOGI("sim", "chime %d at %d", what, loudness);'}]
+  - id: note_done
+    parameters: {key: string}
+    then: [{lambda: 'ESP_LOGI("sim", "note done: %s", key.c_str());'}]
   - id: publish_note
-    parameters: {to: string, text: string}
-    then: [{lambda: 'ESP_LOGI("sim", "note to %s: %s", to.c_str(), text.c_str());'}]
+    parameters: {to: string, text: string, code: string}
+    then: [{lambda: 'ESP_LOGI("sim", "note to %s: %s [%s]", to.c_str(), text.c_str(), code.c_str());'}]
   - id: publish_visit
     parameters: {body: string}
     then:

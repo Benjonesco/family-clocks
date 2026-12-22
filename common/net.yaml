@@ -93,14 +93,12 @@ mqtt:
       qos: 1
       then:
         - lambda: |-
-            // Notes are kept by the service until replaced, so skip any already shown.
-            std::string who = x["name"] | "", text = x["text"] | "", key = x["id"] | "";
+            // Notes are kept by the service until replaced, so skip any already cleared here.
+            std::string who = x["name"] | "", text = x["text"] | "", key = x["id"] | "", code = x["show"] | "";
             if (text.empty() || key.empty()) return;
             uint32_t h = fnv1_hash(key);
             for (auto &s : id(seen)) if (s == h) return;
-            id(seen)[id(seen_at)] = h;
-            id(seen_at) = (id(seen_at) + 1) % id(seen).size();
-            id(note_in).execute(who, text);
+            id(note_in).execute(who, text, code, key);
     - topic: "family/lake/status"
       qos: 1
       then:
@@ -178,8 +176,15 @@ esphome:
           // The radio stays off here: ui.yaml switches it on once there is something to look at.
 
 script:
+  # Only once a note is cleared, so one still waiting comes back after a power cut or an overnight update.
+  - id: note_done
+    parameters: {key: string}
+    then:
+      - lambda: |-
+          id(seen)[id(seen_at)] = fnv1_hash(key);
+          id(seen_at) = (id(seen_at) + 1) % id(seen).size();
   - id: publish_note
-    parameters: {to: string, text: string}
+    parameters: {to: string, text: string, code: string}
     then:
       - mqtt.publish_json:
           topic: !lambda 'return "family/" + to + "/note/${my_id}";'
@@ -189,6 +194,7 @@ script:
             root["id"] = std::string("${my_id}-") + std::to_string(id(now).now().timestamp);
             root["name"] = "${owner}";
             root["text"] = text;
+            if (!code.empty()) root["show"] = code;
   - id: publish_visit
     parameters: {body: string}
     then:

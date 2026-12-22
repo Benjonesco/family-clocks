@@ -166,7 +166,7 @@ esphome:
       - delay: 5s
       - snapshot.take: {id: screen, filename: toast.bmp}
       - delay: 3s
-      - lambda: 'ESP_LOGI("test", "page after visit (want 1): %d", (int) id(lv).get_current_page()); id(note_in).execute(std::string("Ben"), std::string("Merry Christmas! Lake house soon? It’s going to be a good one."));'
+      - lambda: 'ESP_LOGI("test", "page after visit (want 1): %d", (int) id(lv).get_current_page()); id(note_in).execute(std::string("Ben"), std::string("Merry Christmas! Lake house soon? It’s going to be a good one."), std::string("dance"), std::string("ben-1"));'
       - delay: 500ms
       - snapshot.take: {id: screen, filename: note.bmp}
       - lambda: |-
@@ -175,7 +175,7 @@ esphome:
       - delay: 8s
       - lambda: |-
           ESP_LOGI("test", "one heart sent above; page (want 1): %d", (int) id(lv).get_current_page());
-          id(send_to) = 0; id(send_note).execute(std::string("never to be sent"));
+          id(send_to) = 0; id(send_note).execute(std::string("never to be sent"), std::string());
       - delay: 4s
       - lambda: |-
           lv_obj_send_event(id(o_undo), LV_EVENT_CLICKED, nullptr);
@@ -185,10 +185,54 @@ esphome:
       - delay: 6s
       - lambda: |-
           ESP_LOGI("test", "nothing sent above; page (want 1): %d", (int) id(lv).get_current_page());
-          id(send_note).execute(std::string("first")); id(send_note).execute(std::string("second"));
+          id(send_note).execute(std::string("first"), std::string()); id(send_note).execute(std::string("second"), std::string());
+      - delay: 8s
+      # Pictures: each one arrives, moves, and stays until cleared.
+      - lambda: |-
+          id(go).execute(1);
+          for (int i = 0; i < fam::PICTURE_COUNT; i++) {
+            auto &p = fam::PICTURES[i];
+            id(note_in).execute(std::string("Ben"), i == 4 ? std::string("Wishing you both the very best Christmas. Can’t wait to see everyone at the lake!") : fam::picture_words(i, "Ben"), std::string(p.code), std::string("ben-") + p.code);
+            if ((int) id(lv).get_current_page() != 21) ESP_LOGE("test", "%s did not open", p.code);
+            uint32_t took = millis();
+            for (int f = 0; f < 61; f++) {
+              id(tick).execute();
+              if (f % 20 == 0) { lv_obj_invalidate(lv_screen_active()); lv_refr_now(nullptr); id(screen).take_snapshot_or_log(std::string("show_") + p.code + "_" + std::to_string(f / 20) + ".bmp", 0, 0); }
+              fam::show.step(f * 90); lv_refr_now(nullptr);
+            }
+            // What is redrawn piece by piece must equal a full drawing, or trails would be left behind.
+            id(screen).take_snapshot_or_log(std::string("trail_") + p.code + "_a.bmp", 0, 0);
+            lv_obj_invalidate(lv_screen_active()); lv_refr_now(nullptr);
+            id(screen).take_snapshot_or_log(std::string("trail_") + p.code + "_b.bmp", 0, 0);
+            ESP_LOGI("test", "%s: %d ms", p.code, (int) (millis() - took));
+            lv_obj_send_event(i % 2 ? id(j_clear) : id(pg_show)->obj, LV_EVENT_CLICKED, nullptr);
+          }
+          ESP_LOGI("test", "all pictures cleared (want 0 left, page 1): %d %d", (int) id(notes).size(), (int) id(lv).get_current_page());
+          std::string again("ben-same");
+          id(note_in).execute(std::string("Ben"), std::string("x"), std::string("heart"), again);
+          id(note_in).execute(std::string("Ben"), std::string("x"), std::string("heart"), again);
+          ESP_LOGI("test", "same one twice (want 1 waiting): %d", (int) id(notes).size());
+          id(n_from) = 0; id(n_to) = 23; id(peek_until) = 0; id(tick).execute();
+          ESP_LOGI("test", "night puts it away (want page 2, 1 waiting): %d %d", (int) id(lv).get_current_page(), (int) id(notes).size());
+          id(n_from) = id(n_to) = 0; id(tick).execute();
+          ESP_LOGI("test", "morning brings it back (want 21): %d", (int) id(lv).get_current_page());
+          id(n_from) = 22; id(n_to) = 7; id(peek_until) = millis() + 600000;
+          lv_obj_send_event(id(j_heart), LV_EVENT_CLICKED, nullptr);
       - delay: 8s
       - lambda: |-
-          // Alarm for this very minute
+          ESP_LOGI("test", "one heart sent above, with its code");
+          id(send_to) = 0;
+          id(go).execute(22); lv_refr_now(nullptr);
+          id(screen).take_snapshot_or_log("pictures.bmp", 0, 0);
+          lv_obj_send_event(lv_obj_get_child(id(pg_pics)->obj, 2 + 6), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "picked coffee: page (want 13): %d", (int) id(lv).get_current_page());
+      - delay: 8s
+      - lambda: |-
+          ESP_LOGI("test", "one coffee sent above");
+          id(note_in).execute(std::string("Ben"), std::string("x"), std::string("hug"), std::string("ben-hug2"));
+          ESP_LOGI("test", "a hug is showing (want 21): %d", (int) id(lv).get_current_page());
+      - lambda: |-
+          // Alarm for this very minute, over the picture
           auto t = id(now).now();
           id(alarm_min) = t.hour * 60 + t.minute; id(a_done) = 0; id(tick).execute();
           ESP_LOGI("test", "ringing state (want 2): %d", id(a_state));
@@ -203,7 +247,8 @@ esphome:
           ESP_LOGI("test", "rings again (want 2): %d", id(a_state));
           lv_obj_send_event(id(r_stop), LV_EVENT_CLICKED, nullptr);
           id(tick).execute();
-          ESP_LOGI("test", "stopped and stays stopped (want 0): %d page %d", id(a_state), (int) id(lv).get_current_page());
+          ESP_LOGI("test", "stopped and stays stopped (want 0, page 21, the hug is back): %d page %d", id(a_state), (int) id(lv).get_current_page());
+          id(clear_note).execute();
       - delay: 300ms
       - lambda: |-
           // Wi-Fi: scan, pick the first (locked) network, type a password, done.
