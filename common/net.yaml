@@ -15,7 +15,7 @@ time:
     timezone: "${timezone}"
     on_time_sync:
       - ds3231.write_time: chip
-      - delay: 5s        # after the welcome tone
+      - delay: 7s        # after the welcome tone
       - script.execute: get_weather
   # Optional battery-backed clock module on the I2C socket. Without one these reads and writes just fail quietly.
   - {platform: ds3231, id: chip, update_interval: never}
@@ -130,6 +130,7 @@ update:
 
 globals:
   - {id: tries, type: int, initial_value: "0"}
+  - {id: mq_wait, type: bool, initial_value: "false"}
   - {id: searching, type: bool, initial_value: "false"}
   - {id: seen, type: "std::array<uint32_t, 16>", restore_value: true}
   - {id: seen_at, type: int, restore_value: true, initial_value: "0"}
@@ -146,6 +147,11 @@ interval:
       - lambda: |-
           size_t page = id(lv).get_current_page();
           if (page == 17) id(net_line) = fam::wifi_notes.line(id(wlan).is_disabled(), id(online), id(wifi_name));
+          // Securing the message connection is the heaviest thing the clock does. Not while the welcome tone plays.
+          if (id(mq_wait) && ((!id(greet) && !fam::player.busy()) || millis() > 70000)) {
+            id(mq_wait) = false;
+            id(mq).enable();
+          }
           // They left the search without choosing: back to the saved network.
           if (id(searching) && page != 15 && page != 9 && page != 13) {
             id(searching) = false;
@@ -211,9 +217,10 @@ script:
             if (id(k_host).empty()) return;     // not set up yet: a clock without messages
             id(mq).set_broker_address(id(k_host));
             id(mq).set_password(id(k_pass));
-            id(mq).enable();
+            id(mq_wait) = true;       // switched on in `interval`, once the welcome tone is over
             return;
           }
+          id(mq_wait) = false;
           id(mq).disable();
           id(wlan).disable();
           id(online) = false; id(msg_up) = false;
@@ -332,6 +339,7 @@ script:
       - lambda: |-
           id(k_host) = host;
           id(k_pass) = pass;
+          id(mq_wait) = false;
           id(mq).disable();
       - delay: 1s
       - lambda: |-

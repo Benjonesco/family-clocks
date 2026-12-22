@@ -32,9 +32,9 @@ int main(int argc, char **argv) {
     for (size_t i = 1; i < v.size(); i++) jump = std::max(jump, abs(v[i] - v[i - 1]));
     printf("%s: %.2f s, peak %d, first %d, last %d, biggest step %d\n", names[k], v.size() / 16000.0, peak(v), v[0], v.back(), jump);
     assert(!p.busy() && abs(v[0]) < 50 && abs(v.back()) < 50);
-    if (k == TAP) assert(peak(v) == 4676);                                // approved on the real clock: must not change
-    else if (k < ALARM) assert(peak(v) > 300 && peak(v) < 4676);         // never above the button chime
-    else assert(peak(v) > 5000 && peak(v) < 6350);                       // never at the limit, where it would distort
+    if (k == WELCOME) assert(peak(v) > 5000 && peak(v) < 7000);          // the quietest: nobody asked for it
+    else if (k < ALARM) assert(peak(v) > 13000 && peak(v) < 21300);
+    else assert(peak(v) > 16800 && peak(v) < 21300);                     // never at the limit, where it would distort
     if (argc > 1) {
       FILE *f = fopen((std::string(argv[1]) + "/" + names[k] + ".wav").c_str(), "wb");
       uint32_t n = v.size() * 2, r = 16000, h[] = {0x46464952, 36 + n, 0x45564157, 0x20746d66, 16, 0x10001, r, r * 2, 0x100002, 0x61746164, n};
@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
   float level[3];
   for (int k = 0; k < 3; k++) { Player q; q.start(k, 100); level[k] = 20 * log10(loud(run(q, 99999))); }
   printf("loudness against the button chime: message %+.1f dB, welcome %+.1f dB\n", level[1] - level[0], level[2] - level[0]);
-  assert(level[1] <= level[0] + 0.5f && level[2] <= level[0] - 14);
+  assert(level[1] <= level[0] + 0.5f && level[2] <= level[0] - 9);
   Player p;
   p.start(WELCOME, 0); assert(!p.busy());                    // off means off
   p.start(TAP, 50); int half = peak(run(p, 99999)); p.start(TAP, 100); assert(half * 3 < peak(run(p, 99999)));
@@ -60,25 +60,25 @@ int main(int argc, char **argv) {
     int flat = peak(run(p, 16000 * 5));
     printf("  without the climb: %d\n", flat);
     assert(flat > late * 0.9);
-    assert(p.repeating() && late > early * 3 / 2 && late < 6400 && early > 150);
+    assert(p.repeating() && late > early * 3 / 2 && late < Player::LIMIT && early > 500);
   }
   // Everything at once at full volume still stays under the limit, and isn't simply cut flat.
   int flat_tops = 0, top = 0; int16_t was = 0;
   for (int i = 0; i < 400; i++) {
     if (i % 3 == 0) p.start(ALARM + i % TONE_COUNT, 100, true, false);
     int16_t b[320]; p.fill(b, 320);
-    for (int16_t v : b) { top = std::max(top, abs(v)); flat_tops += abs(v) >= 6399 && v == was; was = v; }
+    for (int16_t v : b) { top = std::max(top, abs(v)); flat_tops += abs(v) >= Player::LIMIT - 1 && v == was; was = v; }
   }
   printf("worst case peak %d, flat tops %d\n", top, flat_tops);
-  assert(top <= 6400 && flat_tops < 5);
+  assert(top <= Player::LIMIT && flat_tops < 5);
   // A tone three times too loud: held under the limit with its shape kept, not flattened.
   float over = 0; int stuck = 0; float last = 0;
-  for (int i = 0; i < 16000; i++) { float v = p.limit(19000 * sinf(i * 0.4f)); over = std::max(over, fabsf(v)); stuck += i > 100 && fabsf(v) > 6390 && v == last; last = v; }
+  for (int i = 0; i < 16000; i++) { float v = p.limit(64000 * sinf(i * 0.4f)); over = std::max(over, fabsf(v)); stuck += i > 100 && fabsf(v) > Player::LIMIT - 30 && v == last; last = v; }
   printf("too loud by three: peak %.0f, flattened %d\n", over, stuck);
-  assert(over <= 6400 && stuck == 0);
+  assert(over <= Player::LIMIT && stuck == 0);
   // Starting one tone over another doesn't click.
   p.start(ALARM + 5, 100); int16_t x[333], y[2]; p.fill(x, 333); p.start(ALARM, 100); p.fill(y, 2);
-  assert(abs(y[0] - x[332]) < 1500);
+  assert(abs(y[0] - x[332]) < 5000);
   p.stop(); assert(!p.busy());
   puts("sounds: all passed");
 }

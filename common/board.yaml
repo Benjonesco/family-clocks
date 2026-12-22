@@ -83,9 +83,14 @@ esphome:
     priority: -50
     then:
       - lambda: |-
-          id(greet) = esp_reset_reason() == ESP_RST_POWERON;      // not after an update or a restart
-          std::string why = fam::box_read();
+          bool again = false;
+          std::string why = fam::box_read(again);
+          id(greet) = esp_reset_reason() == ESP_RST_POWERON && !again;      // not after an update or a restart
           if (!why.empty()) id(trouble) = why;
+          // ESPHome starts the speaker at "100%", which on this chip is 32 decibels of extra gain: every tone was cut flat,
+          // and the amplifier ran flat out. 0.75 is no gain at all. How loud things are is decided in sounds.h alone.
+          id(spk).set_volume(0.75f);
+          ESP_LOGI("clock", "Sound chip volume (want 0.75): %.2f", id(dac).volume());
           // Sound has its own task, so drawing and Wi-Fi can't break it up.
           xTaskCreate([](void *) {
             static int16_t part[320];

@@ -72,7 +72,7 @@ class Player {
       this->last_ = s;
       this->tail_ *= 0.97f;
       s += this->tail_;
-      out[i] = (int16_t) this->limit(s * 32000);
+      out[i] = (int16_t) this->limit(s * SCALE);
       if (++this->now_ >= this->length_ && this->repeat_) {
         this->now_ = 0;
         this->grow_ = std::min(1.0f, this->grow_ + this->step_);
@@ -81,9 +81,11 @@ class Player {
     }
   }
 
-  // The tallest wave the speaker ever gets, a fifth of what the board could send. The tones are made to stay under it.
+  // Set by ear on the real clock. The sound chip turns this into its full output at 32767, with no gain of its own, and
+  // cuts the wave flat beyond that. 100% stays about 4 dB below, and the tones are made to stay under LIMIT.
+  static constexpr float SCALE = 107500;
   // If anything doesn't, the volume dips for a moment, which sounds natural, instead of the wave being cut flat.
-  static constexpr float LIMIT = 6400;
+  static constexpr float LIMIT = 21500;
   float limit(float x) {
     float tall = fabsf(x);
     this->tall_ = std::max(tall, this->tall_ * 0.9997f);      // recovers over about a fifth of a second
@@ -104,9 +106,9 @@ class Player {
   static const std::vector<Tune> &tunes_() {
     static const std::vector<Tune> all = [] {
       std::vector<Tune> t{
-          {0.75f, .30f, 1, {{0, 1175, .22f, .045f}}},
-          {1.7f, .42f, 1, {{0, 880, .30f, .30f, BELL, .015f}, {.17f, 1175, .30f, .40f, BELL, .015f}}, .28f, .6f},
-          {4.0f, .42f, 1, {{0, 523, .24f, .55f, BELL, .12f}, {.30f, 659, .24f, .55f, BELL, .12f}, {.60f, 784, .24f, .60f, BELL, .12f}, {.95f, 1047, .22f, .85f, BELL, .12f}}, .065f, .6f},
+          {0.75f, .30f, 1, {{0, 1175, .22f, .045f}}, 1.3f},
+          {1.7f, .42f, 1, {{0, 880, .30f, .30f, BELL, .015f}, {.17f, 1175, .30f, .40f, BELL, .015f}}, .50f, .6f},
+          {4.0f, .42f, 1, {{0, 523, .24f, .55f, BELL, .12f}, {.30f, 659, .24f, .55f, BELL, .12f}, {.60f, 784, .24f, .60f, BELL, .12f}, {.95f, 1047, .22f, .85f, BELL, .12f}}, .15f, .6f},
           // Sunrise: slow notes that swell and overlap
           {6.4f, .40f, .30f, {{0, 523, .30f, 1.3f, BELL, .5f}, {1.4f, 784, .30f, 1.3f, BELL, .5f}, {2.8f, 659, .30f, 1.3f, BELL, .5f}, {4.2f, 1047, .30f, 1.1f, BELL, .5f}}, .60f, .6f},
           // Gentle bells
