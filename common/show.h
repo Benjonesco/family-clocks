@@ -1,6 +1,6 @@
 // The full-screen messages: a pulsing heart, a hug and so on. A message carries only a short code; the pictures live
 // here and are drawn from circles, lines and triangles, so they need no memory of their own.
-// To add one: a line in PICTURES and a case in paint(). A clock that doesn't know a code shows the words instead.
+// To add one: a line in PICTURES and a case in paint(), and test it: what moves must stay inside its box. A clock that doesn't know a code shows the words instead.
 #pragma once
 #include <cmath>
 #include <cstring>
@@ -10,19 +10,26 @@
 namespace fam {
 
 struct Picture {
-  const char *code, *name, *before, *after;      // the words are before + sender + after
+  const char *code, *name, *before, *one, *many;      // before + sender + one, or many when the sender is a couple
   uint32_t back;
+  int8_t move[4];      // the part that moves: left, top, right, bottom
 };
+// In the order they are offered, nine to a page.
 inline constexpr Picture PICTURES[] = {
-    {"heart", "Heart", "", " sent you a heart", 0x3A0F24},
-    {"hug", "Hug", "", " sent you a hug", 0x2B2350},
-    {"night", "Good night", "Good night from ", "", 0x0B1634},
-    {"morning", "Good morning", "Good morning from ", "", 0x2A6894},
-    {"thinking", "Thinking of you", "", " thinking of you", 0x24506E},
-    {"laugh", "Laugh", "", " sent you a laugh", 0x5A3510},
-    {"coffee", "Coffee", "Coffee time, from ", "", 0x3E281C},
-    {"birthday", "Birthday", "Happy birthday from ", "", 0x47235A},
-    {"snow", "Snow", "Let it snow, from ", "", 0x1D4568},
+    {"heart", "Heart", "", " sent you a heart", " sent you a heart", 0x3A0F24, {-87, -83, 87, 77}},
+    {"hug", "Hug", "", " sent you a hug", " sent you a hug", 0x2B2350, {-90, -100, 90, 112}},
+    {"thinking", "Thinking of you", "", " is thinking of you", " are thinking of you", 0x24506E, {-92, -68, 92, 96}},
+    {"morning", "Good morning", "Good morning from ", "", "", 0x2A6894, {-86, -86, 86, 104}},
+    {"night", "Good night", "Good night from ", "", "", 0x0B1634, {-62, -100, 86, 62}},
+    {"well", "Get well soon", "Get well soon, from ", "", "", 0x17504A, {-85, -80, 85, 76}},
+    {"miss", "Miss you", "", " misses you", " miss you", 0x34305F, {-92, -92, 92, 34}},
+    {"thanks", "Thank you", "Thank you, from ", "", "", 0x2C4F63, {-64, -100, 64, 62}},
+    {"laugh", "Laugh", "", " sent you a laugh", " sent you a laugh", 0x5A3510, {-72, -72, 72, 76}},
+    {"christmas", "Merry Xmas", "Merry Christmas from ", "", "", 0x5E1826, {-62, -104, 62, 74}},
+    {"birthday", "Birthday", "Happy birthday from ", "", "", 0x47235A, {-52, -56, 52, -20}},
+    {"congrats", "Congrats", "Congratulations from ", "", "", 0x1F3F78, {-88, -90, 88, 88}},
+    {"coffee", "Coffee", "Coffee time, from ", "", "", 0x3E281C, {-46, -90, 44, 60}},
+    {"snow", "Snow", "Let it snow, from ", "", "", 0x1D4568, {-74, -20, 74, 20}},
 };
 inline constexpr int PICTURE_COUNT = sizeof(PICTURES) / sizeof(PICTURES[0]);
 
@@ -32,8 +39,8 @@ inline int picture(const std::string &code) {
   return -1;
 }
 inline std::string picture_words(int i, const std::string &who) {
-  const char *verb = i != 4 ? "" : who.find(" and ") != std::string::npos ? " are" : " is";
-  return PICTURES[i].before + who + verb + PICTURES[i].after;
+  auto &p = PICTURES[i];
+  return p.before + who + (who.find(" and ") != std::string::npos ? p.many : p.one);
 }
 
 // Draws in the picture's own units: 0,0 is the middle, about 100 up and down and 120 to each side.
@@ -109,7 +116,7 @@ struct Bit { float x, y, r, see; };
 inline bool bit(int what, int n, float t, Bit &b) {
   const char *code = PICTURES[what].code;
   float a = fmodf(n * .7549f + .13f, 1), c = fmodf(n * .5698f + .41f, 1);       // evenly scattered, always the same
-  if (!strcmp(code, "heart")) {
+  if (!strcmp(code, "heart") || !strcmp(code, "well")) {
     if (n >= 7) return false;
     float p = fmodf(t / (6 + 3 * c) + c, 1);
     b = {(a - .5f) * 400 + 8 * wave(t, 4, a), 96 - 190 * p, 8 + 7 * c, .8f * sinf(p * 3.1416f)};
@@ -122,15 +129,17 @@ inline bool bit(int what, int n, float t, Bit &b) {
     if (n >= 6) return false;
     float p = fmodf(t / 1.3f + n / 6.f, 1), side = n % 2 ? 1 : -1;
     b = {side * (54 + 48 * p), -14 - 60 * p + 110 * p * p, 6, 1 - p * p};
-  } else if (!strcmp(code, "birthday") || !strcmp(code, "snow")) {
+  } else if (!strcmp(code, "birthday") || !strcmp(code, "congrats") || !strcmp(code, "snow") || !strcmp(code, "christmas")) {
     if (n >= 20) return false;
     float p = fmodf(t / (7 + 5 * a) + c, 1);
-    b = {(a - .5f) * 460 + 10 * wave(t, 5, c), -104 + 208 * p, *code == 's' ? 2.5f + 2.5f * c : 4.5f, .9f};
+    b = {(a - .5f) * 460 + 10 * wave(t, 5, c), -104 + 208 * p, *code == 's' || code[1] == 'h' ? 2.5f + 2.5f * c : 4.5f, .9f};
   } else {
     return false;
   }
   return true;
 }
+
+inline constexpr uint32_t PAPER[] = {0xF9D65C, 0x6FD3C5, 0xF27A95, 0x8FB8FF};
 
 inline void face(Brush &g, float x, float y, float r, uint32_t color, uint32_t ink) {     // eyes closed, content
   g.disc(x, y, r, color);
@@ -195,9 +204,59 @@ inline void paint(Brush &g, int what, float t, bool bits = true) {
     g.box(-58, -8, 104, 78, 26, 0xF4EFE8), g.box(-58, -8, 104, 30, 6, 0xF4EFE8), g.box(-52, -4, 92, 12, 6, 0x6F4327);
     g.heart(-6, 36, 28 * (1 + .1f * beat(t)), 0xD9506B);
     g.box(-78, 74, 146, 10, 5, 0xD9CFC2);
+  } else if (code == "well") {
+    each([&](int) { g.line(b.x - b.r * .7f, b.y, b.x + b.r * .7f, b.y, 4, 0x8FE3C8, b.see), g.line(b.x, b.y - b.r * .7f, b.x, b.y + b.r * .7f, 4, 0x8FE3C8, b.see); });
+    float s = 106 * (1 + .04f * wave(t, 2.6f)), up = wave(t, 2.6f);
+    g.heart(0, 4, s, 0xF25C78);
+    for (int e : {-1, 1}) g.arc(e * 24, -8 - up, 9, 4, 190, 350, 0x5C1428), g.disc(e * 38, 6 - up, 7, 0xF9A3B4);
+    g.arc(0, 4 - up, 13, 4, 20, 160, 0x5C1428);
+    g.line(14, -46 - up, 52, -22 - up, 21, 0xF3CFA0), g.line(27, -38 - up, 39, -30 - up, 17, 0xE3B57F);
+    for (int e : {-1, 1}) g.disc(33 + e * 18, -34 + e * 11 - up, 2, 0xC4935C);
+  } else if (code == "miss") {
+    float p = fmodf(t / 5, 1);
+    auto way = [](float q, float &x, float &y) { x = -70 + 140 * q, y = 18 - 92 * 4 * q * (1 - q) * .95f; };
+    g.box(-122, 74, 244, 26, 13, 0x4E7F5B);
+    for (int e : {-1, 1}) {
+      uint32_t wall = e < 0 ? 0xF0D9B5 : 0xBFD9E8, roof = e < 0 ? 0xC4574F : 0x4F78A8;
+      g.box(e * 78 - 25, 40, 50, 42, 2, wall), g.tri(e * 78 - 34, 42, e * 78 + 34, 42, e * 78, 12, roof);
+      g.box(e * 78 - 17, 50, 14, 14, 2, 0xFFD968), g.box(e * 78 + 4, 54, 13, 28, 2, roof);
+    }
+    float x, y;
+    for (int n = 1; n < 12; n++)
+      if (n / 12.f < p) way(n / 12.f, x, y), g.disc(x, y, 2.5f, 0xF27A95, 1 - (p - n / 12.f));
+    way(p, x, y), g.heart(x, y, 26 * std::min(1.f, 5 * std::min(p, 1 - p)) * (1 + .1f * beat(t)), 0xF0476A);
+  } else if (code == "thanks") {
+    float sway = 7 * wave(t, 3.6f), y = -36;
+    g.line(0, 66, sway * .4f, 20, 7, 0x4FA062), g.line(sway * .4f, 20, sway, y, 7, 0x4FA062);
+    g.line(4, 44, 34, 28 + sway * .4f, 13, 0x4FA062), g.line(-4, 50, -32, 36 - sway * .4f, 13, 0x4FA062);
+    for (int n = 0; n < 8; n++) { float a = n * .7854f + sway * .02f; g.disc(sway + 34 * cosf(a), y + 34 * sinf(a), 17, n % 2 ? 0xF27A95 : 0xF9A3B4); }
+    face(g, sway, y, 30, 0xFFD968, 0x6B4310);
+    g.box(-32, 58, 64, 12, 4, 0xD98552), g.box(-26, 66, 52, 34, 7, 0xC4703F);
+  } else if (code == "congrats") {
+    each([&](int n) { g.box(b.x - b.r, b.y - b.r * .6f, b.r * 2, b.r * 1.2f, 1, PAPER[n % 4], b.see); });
+    float turn = .12f * wave(t, 2.8f), k = 82 * (1 + .04f * wave(t, 1.4f)), y = 4;
+    for (int n = 0; n < 5; n++) {      // five points, each from one side of the middle to the other
+      float a = -1.5708f + turn + n * 1.2566f, w = 1.2566f, in = k * .56f;
+      g.tri(k * cosf(a), y + k * sinf(a), in * cosf(a + w * .55f), y + in * sinf(a + w * .55f), in * cosf(a - w * .55f), y + in * sinf(a - w * .55f), 0xFFD34D);
+    }
+    g.disc(0, y, k * .54f, 0xFFD34D);
+    face(g, 0, y + 2, 38, 0xFFD34D, 0x6B4310);
+  } else if (code == "christmas") {
+    g.box(-118, 86, 236, 16, 8, 0xF1F5F8);
+    g.box(-9, 64, 18, 26, 2, 0x7A5234);
+    g.tri(-58, 70, 58, 70, 0, 0, 0x2E8B57), g.tri(-47, 32, 47, 32, 0, -34, 0x35995F), g.tri(-34, -6, 34, -6, 0, -66, 0x3DA869);
+    static const int8_t LIGHT[][2] = {{-36, 60}, {-10, 54}, {18, 60}, {40, 62}, {-26, 24}, {4, 18}, {28, 25}, {-14, -14}, {12, -16}, {0, -40}};
+    for (int n = 0; n < 10; n++) g.disc(LIGHT[n][0], LIGHT[n][1], 4 + 1.8f * wave(t, 1.8f, n * .37f), PAPER[n % 4]);
+    float k = 15 + 2 * wave(t, 1.6f);
+    for (int n = 0; n < 5; n++) {
+      float a = -1.5708f + n * 1.2566f, in = k * .5f;
+      g.tri(k * cosf(a), -72 + k * sinf(a), in * cosf(a + .75f), -72 + in * sinf(a + .75f), in * cosf(a - .75f), -72 + in * sinf(a - .75f), 0xFFD968);
+    }
+    g.disc(0, -72, k * .5f, 0xFFD968);
+    g.box(46, 58, 34, 30, 3, 0x8FB8FF), g.box(60, 58, 6, 30, 0, 0xFFFFFF), g.box(-82, 66, 30, 22, 3, 0xF9D65C), g.box(-70, 66, 6, 22, 0, 0xC4303F);
+    each([&](int) { g.disc(b.x, b.y, b.r, 0xFFFFFF, b.see); });
   } else if (code == "birthday") {
-    static const uint32_t paper[] = {0xF9D65C, 0x6FD3C5, 0xF27A95, 0x8FB8FF};
-    each([&](int n) { g.box(b.x - b.r, b.y - b.r * .6f, b.r * 2, b.r * 1.2f, 1, paper[n % 4], b.see); });
+    each([&](int n) { g.box(b.x - b.r, b.y - b.r * .6f, b.r * 2, b.r * 1.2f, 1, PAPER[n % 4], b.see); });
     for (int n = 0; n < 3; n++) {
       float x = -38 + n * 38.f, f = 1.5f * wave(t, .37f + n * .06f), h = 11 + 1.5f * wave(t, .29f, n * .4f);
       g.box(x - 5, -34, 10, 44, 3, n == 1 ? 0x6FD3C5 : 0xF9D65C);
@@ -260,8 +319,7 @@ class Show {
       lv_area_t a = {(int) (x + x1 * SCALE) - 2, (int) (y + y1 * SCALE) - 2, (int) (x + x2 * SCALE) + 2, (int) (y + y2 * SCALE) + 2};
       lv_obj_invalidate_area(stage_, &a);
     };
-    static const int8_t MAIN[PICTURE_COUNT][4] = {{-76, -68, 76, 78}, {-90, -100, 90, 112}, {-62, -100, 86, 62}, {-86, -86, 86, 104}, {-92, -68, 92, 96}, {-72, -72, 72, 76}, {-46, -90, 44, 60}, {-52, -56, 52, -20}, {-74, -20, 74, 20}};
-    auto &m = MAIN[what_];
+    auto &m = PICTURES[what_].move;
     at(m[0], m[1], m[2], m[3]);
     Bit a, b;
     for (int n = 0; bit(what_, n, before, a) && bit(what_, n, t_, b); n++) {
@@ -283,13 +341,21 @@ class Show {
 };
 inline Show show;
 
-// Nine buttons, each with a small still picture and its name.
+// Buttons with a small still picture and its name, nine at a time. "More" turns the page.
+inline constexpr int PER_PAGE = 9;
+inline lv_obj_t *choices[PICTURE_COUNT];
+inline int choice_page = 0;
+inline void turn_picker(int to) {
+  choice_page = to * PER_PAGE < PICTURE_COUNT ? to : 0;
+  for (int i = 0; i < PICTURE_COUNT; i++) lv_obj_set_hidden(choices[i], i / PER_PAGE != choice_page);
+}
 inline void build_picker(lv_obj_t *page, const lv_font_t *font, void (*picked)(int)) {
   static void (*then)(int);
   then = picked;
   for (int i = 0; i < PICTURE_COUNT; i++) {
-    lv_obj_t *b = lv_button_create(page);
-    lv_obj_set_pos(b, 16 + i % 3 * 151, 72 + i / 3 * 80);
+    lv_obj_t *b = choices[i] = lv_button_create(page);
+    int at = i % PER_PAGE;
+    lv_obj_set_pos(b, 16 + at % 3 * 151, 72 + at / 3 * 80);
     lv_obj_set_size(b, 146, 74);
     lv_obj_set_style_bg_color(b, lv_color_hex(PICTURES[i].back), 0);
     lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
@@ -301,10 +367,10 @@ inline void build_picker(lv_obj_t *page, const lv_font_t *font, void (*picked)(i
     lv_obj_t *l = lv_label_create(b);
     lv_label_set_text_static(l, PICTURES[i].name);
     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(l, 72);
+    lv_obj_set_width(l, 77);
     lv_obj_set_style_text_font(l, font, 0);
     lv_obj_set_style_text_color(l, lv_color_white(), 0);
-    lv_obj_align(l, LV_ALIGN_LEFT_MID, 72, 0);
+    lv_obj_align(l, LV_ALIGN_LEFT_MID, 68, 0);
     lv_obj_add_event_cb(b, [](lv_event_t *e) {
       lv_area_t a;
       lv_obj_get_coords((lv_obj_t *) lv_event_get_target(e), &a);
@@ -314,6 +380,7 @@ inline void build_picker(lv_obj_t *page, const lv_font_t *font, void (*picked)(i
     }, LV_EVENT_DRAW_MAIN_END, (void *) (intptr_t) i);
     lv_obj_add_event_cb(b, [](lv_event_t *e) { then((int) (intptr_t) lv_event_get_user_data(e)); }, LV_EVENT_CLICKED, (void *) (intptr_t) i);
   }
+  turn_picker(0);
 }
 
 }  // namespace fam

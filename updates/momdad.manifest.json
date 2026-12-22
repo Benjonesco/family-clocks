@@ -1,12 +1,12 @@
 {
   "name": "Family clock",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "builds": [
     {
       "chipFamily": "ESP32-S3",
       "ota": {
-        "path": "momdad-1.0.12.bin",
-        "md5": "e15c07aa2ec6f6bedc446c5527f5685f"
+        "path": "momdad-1.0.13.bin",
+        "md5": "cda79cee2213d132861aa90abf5b9c19"
       }
     }
   ]

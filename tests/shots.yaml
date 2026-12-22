@@ -192,18 +192,20 @@ esphome:
           id(go).execute(1);
           for (int i = 0; i < fam::PICTURE_COUNT; i++) {
             auto &p = fam::PICTURES[i];
-            id(note_in).execute(std::string("Ben"), i == 4 ? std::string("Wishing you both the very best Christmas. Can’t wait to see everyone at the lake!") : fam::picture_words(i, "Ben"), std::string(p.code), std::string("ben-") + p.code);
+            id(note_in).execute(std::string("Ben"), i == 2 ? std::string("Wishing you both the very best Christmas. Can’t wait to see everyone at the lake!") : fam::picture_words(i, "Ben"), std::string(p.code), std::string("ben-") + p.code);
             if ((int) id(lv).get_current_page() != 21) ESP_LOGE("test", "%s did not open", p.code);
             uint32_t took = millis();
             for (int f = 0; f < 61; f++) {
               id(tick).execute();
               if (f % 20 == 0) { lv_obj_invalidate(lv_screen_active()); lv_refr_now(nullptr); id(screen).take_snapshot_or_log(std::string("show_") + p.code + "_" + std::to_string(f / 20) + ".bmp", 0, 0); }
               fam::show.step(f * 90); lv_refr_now(nullptr);
+              if (f % 5 != 4) continue;
+              // What is redrawn piece by piece must equal a full drawing, or trails would be left behind.
+              std::string name = std::string("trail_") + p.code + "_" + std::to_string(f);
+              id(screen).take_snapshot_or_log(name + "_a.bmp", 0, 0);
+              lv_obj_invalidate(lv_screen_active()); lv_refr_now(nullptr);
+              id(screen).take_snapshot_or_log(name + "_b.bmp", 0, 0);
             }
-            // What is redrawn piece by piece must equal a full drawing, or trails would be left behind.
-            id(screen).take_snapshot_or_log(std::string("trail_") + p.code + "_a.bmp", 0, 0);
-            lv_obj_invalidate(lv_screen_active()); lv_refr_now(nullptr);
-            id(screen).take_snapshot_or_log(std::string("trail_") + p.code + "_b.bmp", 0, 0);
             ESP_LOGI("test", "%s: %d ms", p.code, (int) (millis() - took));
             lv_obj_send_event(i % 2 ? id(j_clear) : id(pg_show)->obj, LV_EVENT_CLICKED, nullptr);
           }
@@ -224,7 +226,11 @@ esphome:
           id(send_to) = 0;
           id(go).execute(22); lv_refr_now(nullptr);
           id(screen).take_snapshot_or_log("pictures.bmp", 0, 0);
-          lv_obj_send_event(lv_obj_get_child(id(pg_pics)->obj, 2 + 6), LV_EVENT_CLICKED, nullptr);
+          lv_obj_send_event(id(g_more), LV_EVENT_CLICKED, nullptr); lv_refr_now(nullptr);
+          id(screen).take_snapshot_or_log("pictures2.bmp", 0, 0);
+          ESP_LOGI("test", "pages of pictures (want 1 0): %d %d", lv_obj_has_flag(fam::choices[0], LV_OBJ_FLAG_HIDDEN), lv_obj_has_flag(fam::choices[12], LV_OBJ_FLAG_HIDDEN));
+          ESP_LOGI("test", "%s / %s", fam::picture_words(6, "Mom and Dad").c_str(), fam::picture_words(6, "Ben").c_str());
+          lv_obj_send_event(fam::choices[12], LV_EVENT_CLICKED, nullptr);
           ESP_LOGI("test", "picked coffee: page (want 13): %d", (int) id(lv).get_current_page());
       - delay: 8s
       - lambda: |-

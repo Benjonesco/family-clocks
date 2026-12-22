@@ -2,5 +2,5 @@
 substitutions:
   peer2_id: ""        # a second person to message, optional
   peer2_name: ""
-  version: "1.0.12"
+  version: "1.0.13"
   updates: https://raw.githubusercontent.com/Benjonesco/family-clocks/main/updates

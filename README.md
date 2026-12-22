@@ -10,7 +10,7 @@ No passwords, towns or server addresses belong in this repository. Those are typ
 
 ## Messages
 
-A message can carry a picture: `"show": "heart"` (or hug, night, morning, thinking, laugh, coffee, birthday, snow) next to its `text`. The pictures are drawn by `common/show.h` and stay up until cleared. A clock that doesn't know a picture shows the text.
+A message can carry a picture: `"show": "heart"` (or hug, night, morning, thinking, laugh, coffee, birthday, snow, well, miss, thanks, congrats, christmas) next to its `text`. The pictures are drawn by `common/show.h` and stay up until cleared. A clock that doesn't know a picture shows the text.
 
 ## Updates
 

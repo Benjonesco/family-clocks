@@ -981,7 +981,7 @@ lvgl:
             height: 52
             bg_color: 0xF0A35E
             widgets: [{label: {text: "Send a picture", align: CENTER, text_color: 0x0F2136}}]
-            on_click: {script.execute: {id: go, page: 22}}
+            on_click: [{lambda: "fam::turn_picker(0); id(go).execute(22);"}]
         - button:
             styles: btn
             x: 20
@@ -1316,4 +1316,5 @@ lvgl:
       scrollable: false
       widgets:
         - label: {text: "Send a picture", x: 22, y: 20, styles: head}
+        - button: {<<: *back, id: g_more, x: -120, widgets: [{label: {text: "More", align: CENTER}}], on_click: [{lambda: "fam::turn_picker(fam::choice_page + 1);"}]}
         - button: {<<: *back, widgets: [{label: {text: "Cancel", align: CENTER}}], on_click: {script.execute: {id: go, page: 8}}}
