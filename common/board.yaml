@@ -209,14 +209,20 @@ script:
     then:
       - lambda: "if (!fam::player.repeating() && !fam::backdrop.waking()) fam::player.start(what, loudness);"
 
-  # For giving the clock away: the next owner starts with the greeting and "Set up Wi-Fi". The message service login stays,
+  # Everything is kept.
+  - id: restart
+    then:
+      - lambda: "global_preferences->sync();"
+      - delay: 200ms
+      - lambda: "App.safe_reboot();"
+
+  # For giving the clock away: the next owner starts with "Set up Wi-Fi". The message service login stays,
   # because the new owner was never told it, and so do the weather town and the sound and screen settings.
   - id: wipe
     then:
       - lambda: |-
-          id(has_wifi) = false; id(offline) = false; id(alarm_on) = false; id(trouble) = "";
+          id(has_wifi) = false; id(offline) = false; id(alarm_on) = id(alarm2_on) = false; id(trouble) = "";
           while (!id(notes).empty()) id(drop_note).execute();
-          id(hello) = true;
           id(wlan).save_wifi_sta("", "");
           global_preferences->sync();
       - delay: 200ms

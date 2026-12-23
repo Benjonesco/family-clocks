@@ -75,6 +75,8 @@ script:
   - id: keep_time
     parameters: {stamp: int64_t}
     then: [{lambda: 'ESP_LOGI("sim", "time set to %lld", (long long) stamp);'}]
+  - id: restart
+    then: [{lambda: 'ESP_LOGI("sim", "restarted");'}]
   - id: wipe
     then: [{lambda: 'ESP_LOGI("sim", "wiped");'}]
   - id: check_update

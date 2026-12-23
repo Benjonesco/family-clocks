@@ -12,6 +12,14 @@ No passwords, towns or server addresses belong in this repository. Those are typ
 
 A message can carry a picture: `"show": "heart"` (or hug, night, morning, thinking, laugh, coffee, birthday, snow, well, miss, thanks, congrats, christmas) next to its `text`. The pictures are drawn by `common/show.h` and stay up until cleared. A clock that doesn't know a picture shows the text.
 
+## Alarms
+
+Two alarms, each with its own time, days and on/off; the wake-up sound is shared. `common/alarms.h` decides when to ring. If one starts while the other rings, they share one ring and Stop or Snooze answers both. If one starts while the other is snoozed, Stop ends only the one ringing and the snoozed one still comes back; Snooze gives nine quiet minutes, then both.
+
+## Planning a visit
+
+`common/calendar.h` draws the month and keeps the arrival and leaving day. Up to 180 days ahead and 21 nights, a little less than the lake house accepts.
+
 ## Sleep sounds and radio
 
 `common/backdrop.h` makes the sleep sounds as they play. `common/radio.h` plays an internet station; its name and address are in `common/people.yaml`. The clock contacts that station's server only while the radio plays or is about to wake someone. The decoder is Espressif's `esp_audio_codec`, licensed for use on Espressif chips.

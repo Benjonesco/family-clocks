@@ -35,6 +35,9 @@ inline int minutes_to_alarm(int repeat, int dow, int now_min, int alarm_min) {
   return -1;
 }
 
+// The Christmas greeting is for Christmas 2026, through the 25th.
+inline bool greeting_over(int year, int month, int day) { return year * 10000 + month * 100 + day > 20261225; }
+
 // Is `hour` inside the night, which may run past midnight?
 inline bool in_night(int hour, int from, int to) {
   if (from == to) return false;

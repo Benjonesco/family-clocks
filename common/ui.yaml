@@ -4,6 +4,8 @@
 esphome:
   includes:
     - common/clock.h
+    - common/alarms.h
+    - common/calendar.h
     - common/keys.h
     - common/sounds.h
     - common/backdrop.h
@@ -14,6 +16,7 @@ esphome:
     then:
       - lambda: |-
           fam::build_picker(id(pg_pics)->obj, id(f_small).get_lv_font(), [](int i) { id(send_note).execute(fam::picture_words(i, "${owner}"), std::string(fam::PICTURES[i].code)); });
+          fam::build_calendar(id(v_grid), id(f_text).get_lv_font(), [](int day) { id(pick_day).execute(day); });
       # The screen comes first: draw the welcome, then light it up. The radio waits until the next page is showing,
       # because switching it on holds everything else up for a moment.
       - delay: 150ms
@@ -30,10 +33,11 @@ esphome:
               id(chime).execute(0, id(soft_vol));
             }, LV_EVENT_CLICKED, nullptr);
       - delay: 2500ms
-      # The first time only: a greeting, up until somebody taps it. "Start over" brings it back.
+      # Every start through Christmas Day: a greeting, up until somebody taps it. The date usually isn't known yet here.
       - lambda: |-
           auto t = id(now).now();
-          if (id(hello) && *"${hello}" && (!t.is_valid() || t.month == 12 || t.month == 1)) id(notes).insert(id(notes).begin(), {"${hello_from}", "${hello}", "", "christmas", "hello"});
+          if (t.is_valid()) id(hello_over) = fam::greeting_over(t.year, t.month, t.day_of_month);
+          if (*"${hello}" && !id(hello_over)) id(notes).insert(id(notes).begin(), {"${hello_from}", "${hello}", "", "christmas", "hello"});
       - script.execute: home       # always the clock, set up or not
       - delay: 1500ms
       - wait_until: {condition: {lambda: "return !fam::player.busy();"}, timeout: 6s}     # not both at once: each needs a lot of power
@@ -44,6 +48,9 @@ globals:
   - {id: alarm_on, type: bool, restore_value: true, initial_value: "false"}
   - {id: alarm_min, type: int, restore_value: true, initial_value: "420"}
   - {id: alarm_rep, type: int, restore_value: true, initial_value: "0"}
+  - {id: alarm2_on, type: bool, restore_value: true, initial_value: "false"}
+  - {id: alarm2_min, type: int, restore_value: true, initial_value: "480"}
+  - {id: alarm2_rep, type: int, restore_value: true, initial_value: "0"}
   # Settings, also kept
   - {id: n_from, type: int, restore_value: true, initial_value: "22"}
   - {id: n_to, type: int, restore_value: true, initial_value: "7"}
@@ -55,6 +62,7 @@ globals:
   - {id: soft_vol, type: int, restore_value: true, initial_value: "70"}      # chimes; the alarm has its own, above
   - {id: tone, type: int, restore_value: true, initial_value: "1"}          # which alarm tone, see sounds.h
   - {id: climb, type: bool, restore_value: true, initial_value: "true"}      # the alarm starts soft and gets louder
+  - {id: bar_open, type: bool, restore_value: true, initial_value: "true"}      # the row of buttons under the clock
   - {id: taps, type: bool, restore_value: true, initial_value: "true"}
   - {id: greet, type: bool, initial_value: "true"}      # the welcome tone is still to come
   - {id: k_town, type: std::string, restore_value: true, max_restore_data_length: 40}
@@ -71,10 +79,9 @@ globals:
   - {id: k_mode, type: int, initial_value: "0"}
   - {id: join_ssid, type: std::string}
   - {id: picks, type: "std::vector<std::array<std::string, 5>>"}   # label, then ssid+secured, or lat, lon, time zone
-  # Alarm: 0 waiting, 1 sunrise, 2 ringing, 3 snoozed
+  # The two alarms together, a copy of alarms.h's state: 0 waiting, 1 sunrise, 2 ringing, 3 snoozed
   - {id: a_state, type: int, initial_value: "0"}
-  - {id: a_since, type: time_t, initial_value: "0"}
-  - {id: a_done, type: time_t, initial_value: "0"}
+  - {id: a_edit, type: int, initial_value: "0"}      # which one is being changed
   - {id: peek_until, type: uint32_t, initial_value: "0"}
   - {id: online, type: bool, initial_value: "false"}
   - {id: has_wifi, type: bool, restore_value: true, initial_value: "false"}   # a network has been set up
@@ -95,17 +102,15 @@ globals:
   - {id: send_to, type: int, initial_value: "0"}
   # Lake house
   - {id: lake_at, type: time_t, initial_value: "0"}
-  - {id: v_day, type: int, initial_value: "1"}
   - {id: v_slot, type: int, initial_value: "1"}
   - {id: play_vol, type: int, restore_value: true, initial_value: "50"}      # sleep sounds and radio
   - {id: play_mins, type: int, restore_value: true, initial_value: "30"}     # sleep timer; 0 is until stopped
   - {id: wake_with, type: int, restore_value: true, initial_value: "-1"}     # a sleep sound or the radio instead of the tone
   - {id: room_adj, type: int, restore_value: true, initial_value: "0"}      # degrees added to the room sensor's reading
   - {id: msg_set, type: bool, initial_value: "false"}      # the message service has been set up
-  - {id: hello, type: bool, restore_value: true, initial_value: "true"}      # the greeting for the first start is still to come
+  - {id: hello_over, type: bool, restore_value: true, initial_value: "false"}      # Christmas has passed: no more greeting
   - {id: early, type: bool, initial_value: "false"}      # the station is being fetched a minute before it is needed
   - {id: air, type: int, initial_value: "0"}       # the radio: 0 off, 1 connecting, 2 playing, 3 gave up
-  - {id: v_nights, type: int, initial_value: "2"}
   - {id: wait_to, type: int, initial_value: "0"}   # the message waiting out its five seconds
   - {id: wait_text, type: std::string}
   - {id: wait_code, type: std::string}
@@ -211,7 +216,10 @@ script:
           size_t page = id(lv).get_current_page();
           time_t stamp = ok ? t.timestamp : 0;
           std::string hm = ok ? fam::clock12(t.hour, t.minute, false) : "--:--";
-          std::string al = id(alarm_on) ? fam::clock12(id(alarm_min) / 60, id(alarm_min) % 60, true) : "Off";
+          fam::Alarm set[] = {{id(alarm_on), id(alarm_min), id(alarm_rep)}, {id(alarm2_on), id(alarm2_min), id(alarm2_rep)}};
+          int day = ok ? t.day_of_week - 1 : 0, now_min = ok ? t.hour * 60 + t.minute : 0, up = fam::alarms.next(set, stamp, day, now_min);
+          std::string al = up < 0 ? "Off" : fam::alarm_when(ok ? fam::alarms.left(set, up, stamp, day, now_min) : 0, day, now_min, set[up].min);
+          auto until = [](time_t back) { auto b = ESPTime::from_epoch_local(back); return "Snoozing until " + fam::clock12(b.hour, b.minute, false); };
           bool fresh_box = !id(has_wifi) && !id(offline), solo = id(offline) || fresh_box;     // solo: no internet pages
           bool wx = !solo && id(wx_at) > 0 && stamp - id(wx_at) < 3 * 3600;
           bool inside = fam::room.ok(millis());      // a room sensor is attached and answering
@@ -222,15 +230,15 @@ script:
           if (ok && t.minute != moved) {
             moved = t.minute;
             int m = t.hour * 60 + t.minute;
-            auto day = fam::nudge(m, 10, 9), dark = fam::nudge(m, 22, 26);
-            for (lv_obj_t *o : {id(c_date), id(c_time), id(c_room), id(c_temp), id(c_wx), id(c_baro), id(c_alarm), id(c_logo), id(c_setup)})
-              lv_obj_set_style_translate_y(o, day.y, LV_PART_MAIN);
-            for (lv_obj_t *o : {id(c_room), id(c_temp), id(c_wx), id(c_baro), id(c_alarm)}) lv_obj_set_style_translate_x(o, day.x, LV_PART_MAIN);
+            auto light = fam::nudge(m, 10, 9), dark = fam::nudge(m, 22, 26);
+            for (lv_obj_t *o : {id(c_date), id(c_time), id(c_room), id(c_temp), id(c_wx), id(c_baro), id(c_bar), id(c_logo), id(c_gear), id(c_setup)})
+              lv_obj_set_style_translate_y(o, light.y, LV_PART_MAIN);
+            for (lv_obj_t *o : {id(c_room), id(c_temp), id(c_wx), id(c_baro), id(c_bar), id(c_logo), id(c_gear), id(c_setup)}) lv_obj_set_style_translate_x(o, light.x, LV_PART_MAIN);
             // An unread note can stay up for days, so it moves too.
             lv_obj_t *note = lv_obj_get_parent(id(n_text));
             for (uint32_t i = 0; i < lv_obj_get_child_count(note); i++) {
-              lv_obj_set_style_translate_x(lv_obj_get_child(note, i), day.x, LV_PART_MAIN);
-              lv_obj_set_style_translate_y(lv_obj_get_child(note, i), day.y, LV_PART_MAIN);
+              lv_obj_set_style_translate_x(lv_obj_get_child(note, i), light.x, LV_PART_MAIN);
+              lv_obj_set_style_translate_y(lv_obj_get_child(note, i), light.y, LV_PART_MAIN);
             }
             for (lv_obj_t *o : {id(d_time), id(d_alarm), id(d_stop)}) {
               lv_obj_set_style_translate_x(o, dark.x, LV_PART_MAIN);
@@ -252,8 +260,31 @@ script:
             put(id(c_pill), plays < 0 ? "Set up Wi-Fi" : plays == fam::RADIO ? "Stop ${radio_name}" : "Stop sound");
             lv_obj_set_hidden(id(c_setup), !fresh_box && plays < 0);
             put(id(c_date), ok ? t.strftime(fresh_box || plays >= 0 ? "%a, %b " : "%A, %B ") + std::to_string(t.day_of_month)
-                               : solo ? "Tap to set the time" : id(online) ? "Getting the time..." : "Looking for your Wi-Fi...");
-            put(id(c_alarm), id(a_state) == 3 ? "Snoozing" : "Alarm\n" + al);
+                               : solo ? "Set the time" : id(online) ? "Getting the time..." : "Looking for your Wi-Fi...");
+            put(id(c_alarm), id(a_state) == 3 ? "Snoozing" : al);
+            put(id(c_shut), id(a_state) == 3 ? until(fam::alarms.back()) : up < 0 ? "Alarm off" : "Alarm " + al);
+            // The row of buttons: open or closed, and without the internet only the alarm and the sounds share it.
+            // Closed, the clock moves down a little and the alarm time stands where the buttons were.
+            static int row = -1;
+            if (row != solo + 2 * id(bar_open)) {
+              row = solo + 2 * id(bar_open);
+              bool open = id(bar_open);
+              int down = open ? 0 : 20;
+              lv_obj_set_y(id(c_time), 23 + down);
+              lv_obj_set_y(id(c_temp), 182 + down);
+              for (lv_obj_t *o : {id(c_wx), id(c_baro), id(c_room)}) lv_obj_set_y(o, 190 + down);
+              lv_obj_set_y(id(c_tap), 176 + down);
+              for (lv_obj_t *o : {id(c_lake), id(c_msgs)}) lv_obj_set_hidden(o, solo || !open);
+              for (lv_obj_t *o : {id(c_alb), id(c_snd)}) lv_obj_set_hidden(o, !open);
+              lv_obj_set_hidden(id(c_shutb), open);
+              lv_obj_set_pos(id(c_alb), solo ? 0 : 222, 0);
+              lv_obj_set_width(id(c_alb), solo ? 203 : 96);
+              lv_obj_set_pos(id(c_snd), solo ? 209 : 324, 0);
+              lv_obj_set_width(id(c_snd), solo ? 197 : 82);
+              lv_obj_set_pos(id(c_chev), open ? 412 : 384, open ? 0 : 12);
+              lv_obj_set_size(id(c_chev), open ? 44 : 72, open ? 60 : 48);
+              put(lv_obj_get_child(id(c_chev), 0), open ? "\uF078" : "\uF077");
+            }
             if (wx) {
               snprintf(b, sizeof b, "%.0f°", id(wx_temp)); put(id(c_temp), b);
               snprintf(b, sizeof b, "%s\nHigh %.0f, low %.0f", fam::weather_text(id(wx_code), id(wx_day)), id(wx_hi), id(wx_lo)); put(id(c_wx), b);
@@ -264,7 +295,7 @@ script:
               snprintf(b, sizeof b, "%d°", in_f); put(id(c_temp), b);
               snprintf(b, sizeof b, "Inside\nHumidity %d%%", in_h); put(id(c_wx), b);
             }
-            if (inside && !solo) { snprintf(b, sizeof b, "Inside %d°, humidity %d%%", in_f, in_h); put(id(c_room), b); } else put(id(c_room), "");
+            if (inside && !solo) { snprintf(b, sizeof b, "Inside %d°\n%d%% humid", in_f, in_h); put(id(c_room), b); } else put(id(c_room), "");
             lv_point_t wide;      // three digits need more room
             lv_text_get_size(&wide, lv_label_get_text(id(c_temp)), id(f_big).get_lv_font(), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
             lv_obj_set_x(id(c_wx), std::max(114, 20 + (int) wide.x + 14));
@@ -285,7 +316,7 @@ script:
           } else if (page == 2) {
             put(id(d_time), hm);
             lv_obj_set_hidden(id(d_stop), fam::backdrop.playing() < 0);
-            put(id(d_alarm), id(a_state) == 3 ? "Snoozing" : (inside ? "Room " + std::to_string(in_f) + "°" + (id(alarm_on) ? "     " : "") : "") + (id(alarm_on) ? "Alarm " + al : ""));
+            put(id(d_alarm), id(a_state) == 3 ? until(fam::alarms.back()) : (inside ? "Room " + std::to_string(in_f) + "°" + (up >= 0 ? "     " : "") : "") + (up >= 0 ? "Alarm " + al : ""));
           } else if (page == 3) {
             put(id(r_time), hm);
             static bool painted = false;
@@ -302,10 +333,26 @@ script:
             } else { put(id(p_value), "--"); put(id(p_words), "Waiting for\nthe weather"); }
             if (inside) { snprintf(b, sizeof b, "Inside %d°\nHumidity %d%%", in_f, in_h); put(id(p_room), b); } else put(id(p_room), "");
           } else if (page == 7) {
-            put(id(s_time), fam::clock12(id(alarm_min) / 60, id(alarm_min) % 60, true));
-            put(id(s_on), id(a_state) == 3 ? "Stop snoozing" : id(alarm_on) ? "Alarm is on" : "Alarm is off");
-            lv_obj_set_style_bg_color(id(s_onb), lv_color_hex(id(alarm_on) ? 0x2E7D4F : 0x3A4B5E), LV_PART_MAIN);
-            put(id(s_rep), fam::repeat_text(id(alarm_rep)));
+            lv_obj_t *rows[] = {id(s_0), id(s_1)}, *times[] = {id(s_t0), id(s_t1)}, *notes[] = {id(s_r0), id(s_r1)}, *keys[] = {id(s_b0), id(s_b1)};
+            for (int i = 0; i < 2; i++) {
+              bool rest = fam::alarms.snoozed(i), on = set[i].on || rest;
+              put(times[i], fam::clock12(set[i].min / 60, set[i].min % 60, true));
+              put(notes[i], rest ? until(fam::alarms.back(i)) : fam::repeat_text(set[i].repeat));
+              put(lv_obj_get_child(keys[i], 0), rest ? "Stop" : on ? "On" : "Off");
+              lv_obj_set_style_bg_color(keys[i], lv_color_hex(rest ? 0xB5652B : on ? 0x2E7D4F : 0x3A4B5E), LV_PART_MAIN);
+              lv_obj_set_style_bg_color(rows[i], lv_color_hex(on ? 0x1D4A73 : 0x18293C), LV_PART_MAIN);
+              lv_obj_set_style_text_color(times[i], lv_color_hex(on ? 0xFFFFFF : 0x8FA3B8), LV_PART_MAIN);
+            }
+            put(id(s_tone), std::string("Wake up to: ") + (id(wake_with) < 0 ? fam::TONES[id(tone)] : id(wake_with) == fam::RADIO ? "${radio_name} radio" : fam::BACKDROPS[id(wake_with)]));
+          } else if (page == 24) {
+            auto &a = set[id(a_edit)];
+            bool rest = fam::alarms.snoozed(id(a_edit));
+            put(id(e_title), id(a_edit) ? "Alarm 2" : "Alarm 1");
+            put(id(e_time), fam::clock12(a.min / 60, a.min % 60, true));
+            put(id(e_on), rest ? "Stop snoozing" : a.on ? "Alarm is on" : "Alarm is off. Tap to turn it on");
+            lv_obj_set_style_bg_color(id(e_onb), lv_color_hex(rest ? 0xB5652B : a.on ? 0x2E7D4F : 0x3A4B5E), LV_PART_MAIN);
+            lv_obj_t *days[] = {id(e_d0), id(e_d1), id(e_d2)};
+            for (int i = 0; i < 3; i++) lv_obj_set_style_bg_color(days[i], lv_color_hex(i == a.repeat ? 0x5B4E78 : 0x18293C), LV_PART_MAIN);
           } else if (page == 14) {
             put(id(z_wifi), id(offline) ? "Off. Tap to connect" : fresh_box ? "Tap to set up" : id(wifi_name).empty() ? "Not connected" : fam::printable(id(wifi_name), 20));
             put(id(z_two), solo ? "Date and time" : "Weather town");
@@ -368,7 +415,7 @@ script:
           } else if (page == 17) {
             put(id(u_line), id(fw_line).empty() ? "Not checked yet" : id(fw_line));
             put(id(u_net), id(net_line));
-            put(id(u_wipe), id(wipe_until) > millis() ? "Tap again" : "Start over");
+            put(id(u_wipe), id(wipe_until) > millis() ? "Tap again to erase" : "Erase settings");
             put(id(u_last), id(trouble).empty() ? "Updates install by themselves within a few minutes." : "Last restart: " + id(trouble));
             put(id(u_auto), id(k_auto) ? "Automatic: on" : "Automatic: off");
           } else if (page == 10) {
@@ -377,18 +424,27 @@ script:
               int m = (stamp - id(lake_at)) / 60;
               put(id(l_age), m < 15 ? "Up to date" : m < 120 ? "From " + std::to_string(m) + " minutes ago" : "From " + std::to_string(m / 60) + " hours ago");
             }
-          } else if (page == 11 && ok) {
-            struct tm base = t.to_c_tm();
-            auto from = fam::add_days(base, id(v_day)), to = fam::add_days(base, id(v_day) + id(v_nights));
-            put(id(v_from), fam::day_text(from));
-            static const char *slots[] = {"Morning, 10 AM", "Afternoon, 3 PM", "Evening, 7 PM"};
-            put(id(v_when), slots[id(v_slot)]);
-            put(id(v_stay), id(v_nights) == 1 ? "1 night" : std::to_string(id(v_nights)) + " nights");
-            put(id(v_sum), fam::day_text(from) + " to " + fam::day_text(to));
+          } else if (page == 11) {
+            static const char *months[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
+            auto &c = fam::calendar;
+            put(id(v_month), std::string(months[c.month - 1]) + " " + std::to_string(c.year));
+            put(id(v_hint), c.from && !c.to ? "Now tap the\nday you leave" : "Tap the day\nyou arrive");
+            lv_obj_set_style_opa(id(v_prev), c.can_turn(-1) ? LV_OPA_COVER : LV_OPA_30, LV_PART_MAIN);
+            lv_obj_set_style_opa(id(v_next), c.can_turn(1) ? LV_OPA_COVER : LV_OPA_30, LV_PART_MAIN);
+          } else if (page == 12) {
+            auto &c = fam::calendar;
+            put(id(w_sum), fam::day_text(fam::day_date(c.from)) + " to " + fam::day_text(fam::day_date(c.to)));
+            put(id(w_stay), c.nights() == 1 ? "1 night" : std::to_string(c.nights()) + " nights");
+            lv_obj_t *slots[] = {id(w_t0), id(w_t1), id(w_t2)};
+            for (int i = 0; i < 3; i++) {
+              lv_obj_set_style_bg_color(slots[i], lv_color_hex(i == id(v_slot) ? 0x2E7D4F : 0x1E4A42), LV_PART_MAIN);
+              bool gone = ok && c.from == c.today && t.hour >= fam::ARRIVALS[i];
+              lv_obj_set_style_opa(slots[i], gone ? LV_OPA_30 : LV_OPA_COVER, LV_PART_MAIN);
+            }
           }
 
-  # Where the time, date and logo sit this minute. The time glides slowly across the whole screen and back, and the
-  # logo changes corners to keep out of the date's way, so nothing leaves a ghost.
+  # Where the time and date sit this minute: they glide slowly across and back. The logo, the gear and the buttons stay
+  # where people learn to find them and only shift a little, so nothing leaves a ghost.
   - id: place
     parameters: {minute: int}
     then:
@@ -400,15 +456,10 @@ script:
           last = minute; chars = len;
           lv_obj_update_layout(id(c_sky));
           float f = fam::glide(minute);
-          bool right = f < 0.5f;    // the logo's corner
-          int wide = lv_obj_get_width(id(c_date)), from = right ? 22 : 82, to = (right ? 398 : 458) - wide;
-          if (!lv_obj_has_flag(id(c_setup), LV_OBJ_FLAG_HIDDEN)) {      // the set-up button takes the corner across from the logo
-            if (right) from = 186; else to = 290 - wide;
-            lv_obj_set_x(id(c_setup), right ? 16 : 308);
-          }
+          bool pill = !lv_obj_has_flag(id(c_setup), LV_OBJ_FLAG_HIDDEN);      // the set-up or stop button, beside the gear
+          int from = 80, to = (pill ? 226 : 386) - lv_obj_get_width(id(c_date));
           lv_obj_set_x(id(c_time), 10 + (int) (f * (460 - lv_obj_get_width(id(c_time)))));
           lv_obj_set_x(id(c_date), from + (int) (f * std::max(0, to - from)));
-          lv_obj_align(id(c_logo), right ? LV_ALIGN_TOP_RIGHT : LV_ALIGN_TOP_LEFT, right ? -20 : 20, 18);
 
   # The living sky, twice a second and only behind the daytime clock: clouds cross it by day, stars come and go in the
   # evening, and the hills sway. Each step repaints a small area, so taps stay quick.
@@ -445,17 +496,49 @@ script:
     then:
       - lambda: |-
           id(sound).execute(false);
-          id(a_state) = 0;
-          id(a_done) = id(now).now().timestamp;
+          fam::alarms.stop();      // the other one still comes back if it is only snoozed
+          id(a_state) = fam::alarms.state();
           id(peek_until) = millis() + 60000;
           id(home).execute();
   - id: alarm_snooze
     then:
       - lambda: |-
           id(sound).execute(false);
-          id(a_state) = 3;
-          id(a_since) = id(now).now().timestamp;
+          fam::alarms.snooze(id(now).now().timestamp);
+          id(a_state) = fam::alarms.state();
           id(home).execute();
+  # The On/Off button of one alarm. While that one is snoozed it ends the snooze, and the alarm stays on for next time.
+  - id: alarm_flip
+    parameters: {which: int}
+    then:
+      - lambda: |-
+          if (fam::alarms.snoozed(which)) fam::alarms.cancel(which);
+          else {
+            bool &on = which ? id(alarm2_on) : id(alarm_on);
+            on = !on;
+            fam::alarms.touched(which, id(now).now().timestamp);
+          }
+          id(a_state) = fam::alarms.state();
+          id(draw).execute();
+  - id: alarm_move
+    parameters: {by: int}
+    then:
+      - lambda: |-
+          int &min = id(a_edit) ? id(alarm2_min) : id(alarm_min);
+          min = (min + 1440 + by) % 1440;
+          fam::alarms.touched(id(a_edit), id(now).now().timestamp);
+          id(draw).execute();
+  - id: alarm_days
+    parameters: {repeat: int}
+    then:
+      - lambda: |-
+          (id(a_edit) ? id(alarm2_rep) : id(alarm_rep)) = repeat;
+          fam::alarms.touched(id(a_edit), id(now).now().timestamp);
+          id(draw).execute();
+  - id: alarm_edit
+    parameters: {which: int}
+    then:
+      - lambda: "id(a_edit) = which; id(go).execute(24);"
 
   # Once a second: sunrise, ringing, snoozing, and night falling or ending.
   - id: tick
@@ -470,35 +553,33 @@ script:
           }
           if (millis() > 60000) id(greet) = false;
           if (t.is_valid()) {
+            static int today = 0;
+            if (t.day_of_month != today) { today = t.day_of_month; id(greeting_date).execute(t.year, t.month, t.day_of_month); }
             time_t s = t.timestamp;
             auto page_alarm = [&](bool ringing) {
               if (ringing) { lv_obj_set_hidden(id(r_snooze), false); lv_obj_set_hidden(id(r_stop), false); }
               else { lv_obj_set_hidden(id(r_snooze), true); lv_obj_set_hidden(id(r_stop), true); }
-              lv_label_set_text(id(r_hello), ringing ? "${morning}" : "");
+              lv_label_set_text(id(r_hello), !ringing ? "" : t.hour < 12 ? "${morning}" : t.hour < 17 ? "Good afternoon" : "Good evening");
               id(go).execute(3);
             };
-            int left = id(alarm_on) ? fam::minutes_to_alarm(id(alarm_rep), t.day_of_week - 1, t.hour * 60 + t.minute, id(alarm_min)) : -1;
-            bool fresh = s - id(a_done) > 660;   // already stopped this morning's alarm
-            if (id(a_state) == 0 && fresh && left >= 1 && left <= 10 && id(lv).get_current_page() == 2) {
-              id(a_state) = 1; page_alarm(false);
-            }
+            fam::Alarm set[] = {{id(alarm_on), id(alarm_min), id(alarm_rep)}, {id(alarm2_on), id(alarm2_min), id(alarm2_rep)}};
+            int day = t.day_of_week - 1, now_min = t.hour * 60 + t.minute;
+            auto what = fam::alarms.tick(set, s, day, now_min, id(lv).get_current_page() == 2);
+            id(a_state) = fam::alarms.state();
+            if (what == fam::Alarms::LIGHT_UP) page_alarm(false);
+            if (what == fam::Alarms::LIGHT_OFF) id(home).execute();
             if (id(a_state) == 1) {
-              if (left < 0 || left > 10) { id(a_state) = 0; id(home).execute(); }
-              else id(backlight).execute(id(n_light) + (int) ((600 - (left * 60 - t.second)) * (100 - id(n_light)) / 600));
+              int left = fam::alarms.next_left(set, s, day, now_min);
+              id(backlight).execute(id(n_light) + (int) ((600 - (left * 60 - t.second)) * (100 - id(n_light)) / 600));
             }
             // Waking to the radio: have it ready before the time comes.
-            bool soon = id(wake_with) == fam::RADIO && id(online) && ((left == 1 && fresh && id(a_state) < 2) || (id(a_state) == 3 && s - id(a_since) >= 8 * 60));
+            bool soon = id(wake_with) == fam::RADIO && id(online) && fam::alarms.soon(set, s, day, now_min);
             if (soon && !id(early) && id(air) != 1 && id(air) != 2) id(tune_in).execute(true);
             id(early) = soon;
-            if (left == 0 && fresh && id(a_state) < 2) {
-              id(a_state) = 2; id(a_since) = s;
+            if (what == fam::Alarms::RING) {
               id(backlight).execute(100); page_alarm(true); fam::backdrop.stop(true); id(sound).execute(true);
             }
-            if (id(a_state) == 3 && s - id(a_since) >= 9 * 60) {
-              id(a_state) = 2; id(a_since) = s;
-              id(backlight).execute(100); page_alarm(true); fam::backdrop.stop(true); id(sound).execute(true);
-            }
-            if (id(a_state) == 2 && s - id(a_since) >= 20 * 60) id(alarm_stop).execute();   // nobody is home
+            if (what == fam::Alarms::NOBODY_HOME) id(alarm_stop).execute();
             size_t page = id(lv).get_current_page();
             bool night = fam::in_night(t.hour, id(n_from), id(n_to)) && millis() > id(peek_until);
             if (((page == 1 || page == 5 || page == 21) && night) || (page == 2 && !night)) id(home).execute();
@@ -535,13 +616,27 @@ script:
           bool sent = id(msg_up);
           if (sent) id(publish_note).execute(ids[id(wait_to)], id(wait_text), id(wait_code));
           if (looking || !sent) id(toast).execute(sent ? std::string("Sent to ") + names[id(wait_to)] : std::string("The connection dropped. Not sent."));
+  # The date is known: from December 26 on, the greeting goes away and stays away, even when a later start has no date yet.
+  - id: greeting_date
+    parameters: {year: int, month: int, day: int}
+    then:
+      - lambda: |-
+          id(hello_over) = fam::greeting_over(year, month, day);
+          if (!id(hello_over)) return;
+          auto &all = id(notes);
+          for (size_t i = 0; i < all.size(); i++) {
+            if (all[i][4] != "hello") continue;
+            all.erase(all.begin() + i);
+            if (i == 0 && id(lv).get_current_page() == 21) id(home).execute();
+            return;
+          }
   - id: drop_note
     then:
       - lambda: |-
           if (id(notes).empty()) return;
           std::string key = id(notes).front()[4];
           id(notes).erase(id(notes).begin());
-          if (key == "hello") { id(hello) = false; return; }
+          if (key == "hello") return;      // nobody sent it
           id(note_done).execute(key);
   # Sleep sounds and radio: -1 stops, and so does choosing the one that is playing.
   - id: play
@@ -652,7 +747,7 @@ script:
           t.year = v[0]; t.month = v[1]; t.day_of_month = v[2]; t.hour = v[3]; t.minute = v[4];
           t.day_of_week = 1; t.day_of_year = 1;
           t.recalc_timestamp_local();
-          id(a_done) = 0; id(a_state) = 0;
+          fam::alarms.reset(); id(a_state) = 0;
           id(keep_time).execute(t.timestamp);
           id(peek_until) = millis() + 15000;
           id(home).execute();
@@ -731,6 +826,33 @@ script:
           id(v_wait) = false;
           id(toast).execute(fam::printable(text.empty() ? std::string(ok ? "You're on the calendar" : "That didn't go through") : text, 100));
 
+  - id: plan_visit
+    then:
+      - lambda: |-
+          auto t = id(now).now();
+          if (!t.is_valid() || !id(msg_up)) { id(toast).execute(std::string("Not connected right now. Try again soon.")); return; }
+          fam::calendar.open(fam::day_number(t.year, t.month, t.day_of_month), t.hour >= fam::ARRIVALS[2]);
+          id(go).execute(11);
+  - id: pick_day
+    parameters: {day: int}
+    then:
+      - lambda: |-
+          bool both = fam::calendar.tap(day);
+          lv_obj_invalidate(id(v_grid));
+          if (both) { id(v_slot) = 1; id(pick_slot).execute(1); id(go).execute(12); } else id(draw).execute();
+  # When they arrive. Today, a time that has passed moves on to the next one.
+  - id: pick_slot
+    parameters: {slot: int}
+    then:
+      - lambda: |-
+          auto t = id(now).now();
+          while (slot < 2 && fam::calendar.from == fam::calendar.today && t.hour >= fam::ARRIVALS[slot]) slot++;
+          id(v_slot) = slot;
+          id(draw).execute();
+  - id: turn_month
+    parameters: {by: int}
+    then:
+      - lambda: "fam::calendar.turn(by); lv_obj_invalidate(id(v_grid)); id(draw).execute();"
   - id: ask_visit
     mode: restart
     then:
@@ -744,12 +866,10 @@ script:
           if (id(undo) != 2) return;
           id(undo) = 0;
           if (!id(msg_up)) { id(toast).execute(std::string("The connection dropped. Not added.")); id(ask_visit).stop(); return; }
-          struct tm base = id(now).now().to_c_tm();
-          static const int hours[] = {10, 15, 19};
-          auto from = fam::add_days(base, id(v_day)), to = fam::add_days(base, id(v_day) + id(v_nights));
+          auto from = fam::day_date(fam::calendar.from), to = fam::day_date(fam::calendar.to);
           char b[256];
           snprintf(b, sizeof b, "{\"id\":\"%s-%lld\",\"from\":\"%s\",\"name\":\"%s\",\"start\":\"%s\",\"end\":\"%s\"}", "${my_id}",
-                   (long long) id(now).now().timestamp, "${my_id}", "${owner}", fam::iso_at(from, hours[id(v_slot)]).c_str(), fam::iso_at(to, 11).c_str());
+                   (long long) id(now).now().timestamp, "${my_id}", "${owner}", fam::iso_at(from, fam::ARRIVALS[id(v_slot)]).c_str(), fam::iso_at(to, 11).c_str());
           id(v_wait) = true;
           lv_label_set_text(id(o_text), "Asking the lake house...");
           id(draw).execute();
@@ -834,19 +954,34 @@ lvgl:
               - image: {id: c_back, src: i_back, x: -60, y: 170, image_recolor: 0x3B6F9F, image_recolor_opa: COVER}
               - image: {id: c_front, src: i_front, x: -60, y: 170, image_recolor: 0x1D4A73, image_recolor_opa: COVER}
               - label: {id: c_date, text: "", x: 22, y: 20}
-              - label: {id: c_time, text: "", x: 18, y: 44, text_font: f_huge, text_letter_space: -3}
-              - label: {id: c_room, text: "", x: 22, y: 208}
-              - label: {id: c_temp, text: "", x: 20, y: 246, text_font: f_big}
-              - label: {id: c_wx, text: "", x: 114, y: 254, text_font: f_small}
-              - label: {id: c_baro, text: "", x: 276, y: 254, text_font: f_small}
-              - label: {id: c_alarm, text: "", align: TOP_RIGHT, x: -22, y: 254, text_font: f_small, text_align: RIGHT}
-              - image: {id: c_logo, src: i_logo_small, align: TOP_RIGHT, x: -20, y: 18, image_recolor: 0xFFFFFF, image_recolor_opa: COVER}
-        # Touch areas: bottom left opens the barometer, bottom right the alarm, anywhere else the menu.
-        - obj: {styles: plain, x: 0, y: 0, width: 480, height: 236, on_click: [{lambda: "if (id(has_wifi) && !id(offline)) id(go).execute(6); else if (id(now).now().is_valid()) id(go).execute(14); else id(set_time).execute();"}]}
-        - obj: {styles: plain, x: 0, y: 236, width: 360, height: 84, on_click: [{lambda: "if (!id(has_wifi) || id(offline)) id(go).execute(14); else if (id(k_town).empty()) id(open_keys).execute(2, std::string(\"Town or ZIP code\")); else id(go).execute(4);"}]}
-        - obj: {styles: plain, x: 360, y: 236, width: 120, height: 84, on_click: {script.execute: {id: go, page: 7}}}
-        # Out of the box only: gone once Wi-Fi is set up or turned down.
-        - button: {id: c_setup, styles: btn, hidden: true, x: 306, y: 13, width: 156, height: 40, radius: 20, bg_color: 0xFFFFFF, bg_opa: 22%, ext_click_area: 12, widgets: [{label: {id: c_pill, text: "Set up Wi-Fi", align: CENTER, text_font: f_small}}], on_click: [{lambda: "if (fam::backdrop.playing() >= 0) id(play).execute(-1); else id(setup_wifi).execute();"}]}
+              - label: {id: c_time, text: "", x: 18, y: 23, text_font: f_huge, text_letter_space: -3}
+              - label: {id: c_room, text: "", align: TOP_RIGHT, x: -22, y: 190, text_font: f_small, text_align: RIGHT}
+              - label: {id: c_temp, text: "", x: 20, y: 182, text_font: f_big}
+              - label: {id: c_wx, text: "", x: 114, y: 190, text_font: f_small}
+              - label: {id: c_baro, text: "", x: 276, y: 190, text_font: f_small}
+              - image: {id: c_logo, src: i_logo_small, x: 20, y: 18, image_recolor: 0xFFFFFF, image_recolor_opa: COVER}
+        # Touch areas: the weather opens the barometer, anywhere above it the menu. The buttons lie on top of both.
+        - obj: {styles: plain, x: 0, y: 0, width: 480, height: 176, on_click: [{lambda: "if (id(has_wifi) && !id(offline)) id(go).execute(6); else if (id(now).now().is_valid()) id(go).execute(14); else id(set_time).execute();"}]}
+        - obj: {id: c_tap, styles: plain, x: 0, y: 176, width: 480, height: 64, on_click: [{lambda: "if (!id(has_wifi) || id(offline)) id(go).execute(14); else if (id(k_town).empty()) id(open_keys).execute(2, std::string(\"Town or ZIP code\")); else id(go).execute(4);"}]}
+        # Out of the box, or while something plays.
+        - button: {id: c_setup, styles: btn, hidden: true, x: 238, y: 13, width: 152, height: 44, radius: 22, bg_color: 0xFFFFFF, bg_opa: 22%, ext_click_area: 8, widgets: [{label: {id: c_pill, text: "Set up Wi-Fi", align: CENTER, text_font: f_small}}], on_click: [{lambda: "if (fam::backdrop.playing() >= 0) id(play).execute(-1); else id(setup_wifi).execute();"}]}
+        - button: {id: c_gear, styles: btn, x: 404, y: 11, width: 58, height: 48, radius: 24, bg_color: 0xFFFFFF, bg_opa: 22%, ext_click_area: 10, widgets: [{label: {text: "\uF013", align: CENTER, text_font: montserrat_28}}], on_click: {script.execute: {id: go, page: 14}}}
+        - obj:
+            id: c_bar
+            styles: plain
+            x: 12
+            y: 248
+            width: 456
+            height: 60
+            clickable: false
+            scrollable: false
+            widgets:
+              - button: {id: c_lake, styles: btn, x: 0, y: 0, width: 112, height: 60, bg_color: 0xFFFFFF, bg_opa: 20%, pad_all: 4, widgets: [{label: {text: "\uF015", align: TOP_MID, y: 1, text_font: montserrat_20}}, {label: {text: "Lake house", align: BOTTOM_MID, y: -1}}], on_click: {script.execute: {id: go, page: 10}}}
+              - button: {id: c_msgs, styles: btn, x: 118, y: 0, width: 98, height: 60, bg_color: 0xFFFFFF, bg_opa: 20%, pad_all: 4, widgets: [{label: {text: "\uF0E0", align: TOP_MID, y: 1, text_font: montserrat_20}}, {label: {text: "Messages", align: BOTTOM_MID, y: -1}}], on_click: [{lambda: "if (*\"${peer2_id}\") { id(go).execute(6); return; } id(send_to) = 0; lv_label_set_text(id(m_to), \"To ${peer1_name}\"); id(go).execute(8);"}]}
+              - button: {id: c_alb, styles: btn, x: 222, y: 0, width: 96, height: 60, bg_color: 0xFFFFFF, bg_opa: 20%, pad_all: 4, widgets: [{label: {id: c_alarm, text: "", align: TOP_MID, y: 2, text_font: f_small}}, {label: {text: "Alarm", align: BOTTOM_MID, y: -1}}], on_click: {script.execute: {id: go, page: 7}}}
+              - button: {id: c_snd, styles: btn, x: 324, y: 0, width: 82, height: 60, bg_color: 0xFFFFFF, bg_opa: 20%, pad_all: 4, widgets: [{label: {text: "\uF028", align: TOP_MID, y: 1, text_font: montserrat_20}}, {label: {text: "Sounds", align: BOTTOM_MID, y: -1}}], on_click: {script.execute: {id: go, page: 23}}}
+              - obj: {id: c_shutb, styles: plain, hidden: true, x: 0, y: 12, width: 376, height: 48, scrollable: false, widgets: [{label: {id: c_shut, text: "", align: LEFT_MID, x: 10}}], on_click: {script.execute: {id: go, page: 7}}}
+              - button: {id: c_chev, styles: btn, x: 412, y: 0, width: 44, height: 60, bg_color: 0xFFFFFF, bg_opa: 32%, pad_all: 0, widgets: [{label: {text: "", align: CENTER, text_font: montserrat_28}}], on_click: [{lambda: "id(bar_open) = !id(bar_open); id(draw).execute();"}]}
 
     - id: pg_night   # 2
       bg_color: 0x000000
@@ -1017,32 +1152,37 @@ lvgl:
       bg_color: 0x0F2136
       scrollable: false
       widgets:
-        - label: {text: "Alarm", x: 22, y: 20, styles: head}
+        - label: {text: "Alarms", x: 22, y: 20, styles: head}
         - button: {<<: *back}
-        - button: {styles: back, align: TOP_RIGHT, x: -116, y: 14, width: 104, height: 46, widgets: [{label: {text: "Tone", align: CENTER}}], on_click: {script.execute: {id: go, page: 20}}}
-        - label: {id: s_time, text: "", align: TOP_MID, y: 92, text_font: f_big}
-        - button: {styles: btn, x: 20, y: 82, width: 76, height: 72, widgets: [{label: {text: "- hour", align: CENTER, text_font: f_small}}], on_click: [{lambda: "id(alarm_min) = (id(alarm_min) + 1380) % 1440; id(draw).execute();"}]}
-        - button: {styles: btn, x: 384, y: 82, width: 76, height: 72, widgets: [{label: {text: "+ hour", align: CENTER, text_font: f_small}}], on_click: [{lambda: "id(alarm_min) = (id(alarm_min) + 60) % 1440; id(draw).execute();"}]}
-        - button: {styles: btn, x: 20, y: 164, width: 212, height: 58, widgets: [{label: {text: "- 5 minutes", align: CENTER}}], on_click: [{lambda: "id(alarm_min) = (id(alarm_min) + 1435) % 1440; id(draw).execute();"}]}
-        - button: {styles: btn, x: 248, y: 164, width: 212, height: 58, widgets: [{label: {text: "+ 5 minutes", align: CENTER}}], on_click: [{lambda: "id(alarm_min) = (id(alarm_min) + 5) % 1440; id(draw).execute();"}]}
-        - button:
-            id: s_onb
+        - obj:
+            id: s_0
             styles: btn
-            x: 20
-            y: 238
-            width: 212
-            height: 64
-            widgets: [{label: {id: s_on, text: "", align: CENTER}}]
-            on_click: [{lambda: "if (id(a_state) == 3) { id(a_state) = 0; id(a_done) = id(now).now().timestamp; } else { id(alarm_on) = !id(alarm_on); id(a_done) = 0; } id(draw).execute();"}]
-        - button:
+            x: 16
+            y: 70
+            width: 448
+            height: 88
+            scrollable: false
+            widgets:
+              - label: {id: s_t0, text: "", x: 12, y: 4, text_font: f_big}
+              - label: {id: s_r0, text: "", x: 14, y: 52, styles: soft}
+              - label: {text: "Change", align: RIGHT_MID, x: -136, text_color: 0xB9C8D8}
+              - button: {id: s_b0, styles: btn, align: RIGHT_MID, x: -4, width: 112, height: 68, widgets: [{label: {text: "", align: CENTER, text_font: f_head}}], on_click: {script.execute: {id: alarm_flip, which: 0}}}
+            on_click: {script.execute: {id: alarm_edit, which: 0}}
+        - obj:
+            id: s_1
             styles: btn
-            x: 248
-            y: 238
-            width: 212
-            height: 64
-            bg_color: 0x5B4E78
-            widgets: [{label: {id: s_rep, text: "", align: CENTER}}]
-            on_click: [{lambda: "id(alarm_rep) = (id(alarm_rep) + 1) % 3; id(draw).execute();"}]
+            x: 16
+            y: 166
+            width: 448
+            height: 88
+            scrollable: false
+            widgets:
+              - label: {id: s_t1, text: "", x: 12, y: 4, text_font: f_big}
+              - label: {id: s_r1, text: "", x: 14, y: 52, styles: soft}
+              - label: {text: "Change", align: RIGHT_MID, x: -136, text_color: 0xB9C8D8}
+              - button: {id: s_b1, styles: btn, align: RIGHT_MID, x: -4, width: 112, height: 68, widgets: [{label: {text: "", align: CENTER, text_font: f_head}}], on_click: {script.execute: {id: alarm_flip, which: 1}}}
+            on_click: {script.execute: {id: alarm_edit, which: 1}}
+        - button: {styles: btn, x: 16, y: 264, width: 448, height: 46, bg_color: 0x5B4E78, widgets: [{label: {id: s_tone, text: "", align: CENTER}}], on_click: {script.execute: {id: go, page: 20}}}
 
     - id: pg_send    # 8
       bg_color: 0x0F2136
@@ -1125,48 +1265,38 @@ lvgl:
             height: 60
             bg_color: 0xF0A35E
             widgets: [{label: {text: "Plan a visit", align: CENTER, text_color: 0x12352F}}]
-            on_click: {script.execute: {id: go, page: 11}}
+            on_click: {script.execute: plan_visit}
 
     - id: pg_visit   # 11
       bg_color: 0x12352F
       scrollable: false
       widgets:
-        - label: {text: "Plan a visit", x: 22, y: 20, styles: head}
-        - button: {<<: *back, widgets: [{label: {text: "Cancel", align: CENTER}}], on_click: {script.execute: {id: go, page: 10}}}
-        - label: {id: v_from, text: "", align: TOP_MID, y: 88}
-        - label: {id: v_when, text: "", align: TOP_MID, y: 146}
-        - label: {id: v_stay, text: "", align: TOP_MID, y: 204}
-        - button: {styles: btn, bg_color: 0x1E4A42, x: 20, y: 74, width: 84, height: 50, widgets: [{label: {text: "Earlier", align: CENTER, text_font: f_small}}], on_click: [{lambda: "if (id(v_day) > 0) id(v_day)--; id(draw).execute();"}]}
-        - button: {styles: btn, bg_color: 0x1E4A42, x: 376, y: 74, width: 84, height: 50, widgets: [{label: {text: "Later", align: CENTER, text_font: f_small}}], on_click: [{lambda: "if (id(v_day) < 180) id(v_day)++; id(draw).execute();"}], on_long_press_repeat: [{lambda: "if (id(v_day) < 180) id(v_day)++; id(draw).execute();"}]}
-        - button: {styles: btn, bg_color: 0x1E4A42, x: 376, y: 132, width: 84, height: 50, widgets: [{label: {text: "Change", align: CENTER, text_font: f_small}}], on_click: [{lambda: "id(v_slot) = (id(v_slot) + 1) % 3; id(draw).execute();"}]}
-        - button: {styles: btn, bg_color: 0x1E4A42, x: 20, y: 190, width: 84, height: 50, widgets: [{label: {text: "Fewer", align: CENTER, text_font: f_small}}], on_click: [{lambda: "if (id(v_nights) > 1) id(v_nights)--; id(draw).execute();"}]}
-        - button: {styles: btn, bg_color: 0x1E4A42, x: 376, y: 190, width: 84, height: 50, widgets: [{label: {text: "More", align: CENTER, text_font: f_small}}], on_click: [{lambda: "if (id(v_nights) < 21) id(v_nights)++; id(draw).execute();"}]}
-        - label: {id: v_sum, text: "", x: 22, y: 266, text_font: f_small}
-        - button:
-            styles: btn
-            x: 300
-            y: 252
-            width: 160
-            height: 54
-            bg_color: 0xF0A35E
-            widgets: [{label: {text: "Next", align: CENTER, text_color: 0x12352F}}]
-            on_click:
-              - lambda: |-
-                  auto t = id(now).now();
-                  static const int hours[] = {10, 15, 19};
-                  if (!t.is_valid() || !id(msg_up)) { id(toast).execute(std::string("Not connected right now. Try again soon.")); return; }
-                  if (id(v_day) == 0 && t.hour >= hours[id(v_slot)]) { id(toast).execute(std::string("That time has already passed.")); return; }
-                  std::string s = std::string("${owner}\n") + lv_label_get_text(id(v_sum)) + "\nArriving: " + lv_label_get_text(id(v_when));
-                  lv_label_set_text(id(w_sum), s.c_str());
-                  id(go).execute(12);
+        - button: {id: v_prev, styles: btn, bg_color: 0x1E4A42, x: 8, y: 6, width: 52, height: 46, widgets: [{label: {text: "\uF053", align: CENTER, text_font: montserrat_20}}], on_click: {script.execute: {id: turn_month, by: -1}}}
+        - label: {id: v_month, text: "", x: 62, y: 17, width: 164, text_align: CENTER}
+        - button: {id: v_next, styles: btn, bg_color: 0x1E4A42, x: 228, y: 6, width: 52, height: 46, widgets: [{label: {text: "\uF054", align: CENTER, text_font: montserrat_20}}], on_click: {script.execute: {id: turn_month, by: 1}}}
+        - label: {id: v_hint, text: "", x: 282, y: 8, width: 104, text_align: CENTER, text_font: f_small, text_color: 0xF0A35E}
+        - button: {<<: *back, x: -8, y: 6, width: 82, widgets: [{label: {text: "Cancel", align: CENTER}}], on_click: {script.execute: {id: go, page: 10}}}
+        - label: {text: "Sun", x: 8, y: 58, width: 66, text_align: CENTER, styles: soft}
+        - label: {text: "Mon", x: 74, y: 58, width: 66, text_align: CENTER, styles: soft}
+        - label: {text: "Tue", x: 140, y: 58, width: 66, text_align: CENTER, styles: soft}
+        - label: {text: "Wed", x: 206, y: 58, width: 66, text_align: CENTER, styles: soft}
+        - label: {text: "Thu", x: 272, y: 58, width: 66, text_align: CENTER, styles: soft}
+        - label: {text: "Fri", x: 338, y: 58, width: 66, text_align: CENTER, styles: soft}
+        - label: {text: "Sat", x: 404, y: 58, width: 66, text_align: CENTER, styles: soft}
+        - obj: {id: v_grid, styles: plain, x: 8, y: 78, width: 464, height: 240, scrollable: false}
 
     - id: pg_sure    # 12
       bg_color: 0x12352F
       scrollable: false
       widgets:
         - label: {text: "Add this visit?", x: 22, y: 20, styles: head}
-        - label: {id: w_sum, text: "", x: 22, y: 72, width: 436}
-        - label: {text: "This goes on the lake house calendar, and the house warms up before you arrive.", x: 22, y: 172, width: 436, long_mode: WRAP, styles: soft}
+        - label: {id: w_sum, text: "", x: 22, y: 66, text_font: f_head, text_color: 0xF0A35E}
+        - label: {id: w_stay, text: "", x: 22, y: 102}
+        - label: {text: "Arriving about", x: 22, y: 146}
+        - button: {id: w_t0, styles: btn, x: 172, y: 132, width: 90, height: 52, widgets: [{label: {text: "10 AM", align: CENTER}}], on_click: {script.execute: {id: pick_slot, slot: 0}}}
+        - button: {id: w_t1, styles: btn, x: 271, y: 132, width: 90, height: 52, widgets: [{label: {text: "3 PM", align: CENTER}}], on_click: {script.execute: {id: pick_slot, slot: 1}}}
+        - button: {id: w_t2, styles: btn, x: 370, y: 132, width: 90, height: 52, widgets: [{label: {text: "7 PM", align: CENTER}}], on_click: {script.execute: {id: pick_slot, slot: 2}}}
+        - label: {text: "The house warms up before you arrive.", x: 22, y: 202, styles: soft}
         - button:
             styles: btn
             bg_color: 0x1E4A42
@@ -1312,7 +1442,6 @@ lvgl:
       widgets:
         - label: {text: "Updates", x: 22, y: 20, styles: head}
         - button: {<<: *back}
-        # Forgets the Wi-Fi, alarm and notes, for giving the clock away. Asks twice.
         - button:
             styles: back
             align: TOP_RIGHT
@@ -1320,14 +1449,16 @@ lvgl:
             y: 14
             width: 124
             height: 46
-            widgets: [{label: {id: u_wipe, text: "", align: CENTER}}]
-            on_click: [{lambda: "if (id(wipe_until) > millis()) id(wipe).execute(); else { id(wipe_until) = millis() + 5000; id(draw).execute(); }"}]
+            widgets: [{label: {text: "Restart", align: CENTER}}]
+            on_click: [{script.execute: restart}]
         - label: {text: "This clock has version ${version}", x: 22, y: 76}
         - label: {id: u_line, text: "", x: 22, y: 104, width: 436, long_mode: DOT, height: 22, styles: soft}
         - label: {id: u_net, text: "", x: 22, y: 128, width: 440, long_mode: DOT, height: 22, styles: soft}
-        - label: {id: u_last, text: "", x: 22, y: 158, width: 436, height: 66, long_mode: WRAP, styles: soft}
-        - button: {styles: btn, x: 20, y: 232, width: 212, height: 64, widgets: [{label: {text: "Check now", align: CENTER}}], on_click: [{lambda: 'id(fw_line) = id(online) ? "Checking..." : "No internet"; id(draw).execute(); if (id(online)) id(check_update).execute();'}]}
-        - button: {styles: btn, bg_color: 0x5B4E78, x: 248, y: 232, width: 212, height: 64, widgets: [{label: {id: u_auto, text: "", align: CENTER}}], on_click: [{lambda: "id(k_auto) = !id(k_auto); id(draw).execute();"}]}
+        - label: {id: u_last, text: "", x: 22, y: 154, width: 436, height: 48, long_mode: WRAP, styles: soft}
+        - button: {styles: btn, x: 20, y: 210, width: 212, height: 54, widgets: [{label: {text: "Check now", align: CENTER}}], on_click: [{lambda: 'id(fw_line) = id(online) ? "Checking..." : "No internet"; id(draw).execute(); if (id(online)) id(check_update).execute();'}]}
+        - button: {styles: btn, bg_color: 0x5B4E78, x: 248, y: 210, width: 212, height: 54, widgets: [{label: {id: u_auto, text: "", align: CENTER}}], on_click: [{lambda: "id(k_auto) = !id(k_auto); id(draw).execute();"}]}
+        # Forgets the Wi-Fi, alarms and notes, for giving the clock away. Asks twice.
+        - button: {styles: btn, bg_color: 0x1B2D44, x: 130, y: 274, width: 220, height: 38, widgets: [{label: {id: u_wipe, text: "", align: CENTER, styles: soft}}], on_click: [{lambda: "if (id(wipe_until) > millis()) id(wipe).execute(); else { id(wipe_until) = millis() + 5000; id(draw).execute(); }"}]}
 
     - id: pg_time    # 18
       bg_color: 0x0F2136
@@ -1459,3 +1590,22 @@ lvgl:
                   fam::backdrop.set_timer(id(play_mins));
                   id(draw).execute();
         - label: {id: q_line, text: "", x: 22, y: 286, styles: soft}
+
+    # One alarm: its time, its days, on or off.
+    - id: pg_edit    # 24
+      bg_color: 0x0F2136
+      scrollable: false
+      widgets:
+        - label: {id: e_title, text: "", x: 22, y: 20, styles: head}
+        - button: {<<: *back, widgets: [{label: {text: "Done", align: CENTER}}], on_click: {script.execute: {id: go, page: 7}}}
+        - label: {id: e_time, text: "", align: TOP_MID, y: 70, text_font: f_big}
+        - label: {text: "Hour", x: 84, y: 152, width: 80, text_align: CENTER}
+        - label: {text: "Minute", x: 316, y: 152, width: 80, text_align: CENTER}
+        - button: {styles: btn, x: 16, y: 134, width: 66, height: 62, widgets: [{label: {text: "-", align: CENTER, text_font: f_head}}], on_click: {script.execute: {id: alarm_move, by: -60}}, on_long_press_repeat: {script.execute: {id: alarm_move, by: -60}}}
+        - button: {styles: btn, x: 166, y: 134, width: 66, height: 62, widgets: [{label: {text: "+", align: CENTER, text_font: f_head}}], on_click: {script.execute: {id: alarm_move, by: 60}}, on_long_press_repeat: {script.execute: {id: alarm_move, by: 60}}}
+        - button: {styles: btn, x: 248, y: 134, width: 66, height: 62, widgets: [{label: {text: "-", align: CENTER, text_font: f_head}}], on_click: {script.execute: {id: alarm_move, by: -5}}, on_long_press_repeat: {script.execute: {id: alarm_move, by: -5}}}
+        - button: {styles: btn, x: 398, y: 134, width: 66, height: 62, widgets: [{label: {text: "+", align: CENTER, text_font: f_head}}], on_click: {script.execute: {id: alarm_move, by: 5}}, on_long_press_repeat: {script.execute: {id: alarm_move, by: 5}}}
+        - button: {id: e_d0, styles: btn, x: 16, y: 208, width: 144, height: 46, widgets: [{label: {text: "Every day", align: CENTER}}], on_click: {script.execute: {id: alarm_days, repeat: 0}}}
+        - button: {id: e_d1, styles: btn, x: 168, y: 208, width: 144, height: 46, widgets: [{label: {text: "Weekdays", align: CENTER}}], on_click: {script.execute: {id: alarm_days, repeat: 1}}}
+        - button: {id: e_d2, styles: btn, x: 320, y: 208, width: 144, height: 46, widgets: [{label: {text: "Weekends", align: CENTER}}], on_click: {script.execute: {id: alarm_days, repeat: 2}}}
+        - button: {id: e_onb, styles: btn, x: 16, y: 264, width: 448, height: 48, widgets: [{label: {id: e_on, text: "", align: CENTER}}], on_click: [{lambda: "id(alarm_flip).execute(id(a_edit));"}]}

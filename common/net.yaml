@@ -148,7 +148,8 @@ interval:
       - lambda: |-
           size_t page = id(lv).get_current_page();
           auto t = id(now).now();
-          int left = id(alarm_on) && t.is_valid() ? fam::minutes_to_alarm(id(alarm_rep), t.day_of_week - 1, t.hour * 60 + t.minute, id(alarm_min)) : -1;
+          fam::Alarm set[] = {{id(alarm_on), id(alarm_min), id(alarm_rep)}, {id(alarm2_on), id(alarm2_min), id(alarm2_rep)}};
+          int left = t.is_valid() ? fam::alarms.next_left(set, t.timestamp, t.day_of_week - 1, t.hour * 60 + t.minute) : -1;
           id(calm) = id(a_state) == 0 && (left < 0 || left > 15) && (page == 1 || page == 2 || page == 5 || page == 21) && !fam::mixer.busy() && id(undo) == 0;
           // The radio follows what the clock is playing: off once that has faded out, for whatever reason.
           if (fam::radio.state() != fam::RadioPlayer::OFF && fam::radio.state() != fam::RadioPlayer::FAILED && !fam::backdrop.on_air() && !fam::backdrop.busy() && !id(early)) fam::radio.stop();

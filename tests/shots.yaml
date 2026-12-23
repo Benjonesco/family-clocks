@@ -9,26 +9,35 @@ esphome:
       - lambda: "id(n_from) = id(n_to) = 0;"      # the same result at any time of day
       # First start: nothing is set up, so the clock must lead the way by itself.
       - delay: 5s
-      - lambda: 'ESP_LOGI("test", "greeting first (want 21), no heart to send yet (want 1), still to come (want 1): %d %d %d", (int) id(lv).get_current_page(), lv_obj_has_flag(id(j_heart), LV_OBJ_FLAG_HIDDEN), id(hello));'
+      - lambda: 'ESP_LOGI("test", "greeting first (want 21), no heart to send (want 1), not over (want 0): %d %d %d", (int) id(lv).get_current_page(), lv_obj_has_flag(id(j_heart), LV_OBJ_FLAG_HIDDEN), id(hello_over));'
       - snapshot.take: {id: screen, filename: hello.bmp}
       - lambda: |-
           lv_obj_send_event(id(j_clear), LV_EVENT_CLICKED, nullptr);
-          ESP_LOGI("test", "tapped: gone for good (want 0 0): %d %d", id(hello), (int) id(notes).size());
+          ESP_LOGI("test", "tapped: gone until the next start (want 0 0): %d %d", id(hello_over), (int) id(notes).size());
+          auto put = []() { id(notes).insert(id(notes).begin(), {"Ben", "Merry Christmas!", "", "christmas", "hello"}); id(show_note).execute(); };
+          put(); id(greeting_date).execute(2026, 12, 25);
+          ESP_LOGI("test", "on the 25th it stays (want 0, page 21): %d, page %d", id(hello_over), (int) id(lv).get_current_page());
+          id(greeting_date).execute(2026, 12, 26);
+          ESP_LOGI("test", "on the 26th it goes (want 1, page 1, 0 left): %d, page %d, %d", id(hello_over), (int) id(lv).get_current_page(), (int) id(notes).size());
+          put(); id(a_state) = 2; id(go).execute(3); id(greeting_date).execute(2027, 1, 2);
+          ESP_LOGI("test", "never over an alarm (want page 3, 0 left): page %d, %d", (int) id(lv).get_current_page(), (int) id(notes).size());
+          id(a_state) = 0; id(hello_over) = false; id(home).execute();
       - delay: 1s
       - snapshot.take: {id: screen, filename: first.bmp}
       - lambda: |-
           ESP_LOGI("test", "out of the box: the clock (want 1), with the set-up button (want 0): %d %d", (int) id(lv).get_current_page(), lv_obj_has_flag(id(c_setup), LV_OBJ_FLAG_HIDDEN));
           int bad = 0;
           auto look = [&](lv_obj_t *o) { lv_area_t a; lv_obj_get_coords(o, &a); return a; };
-          for (const char *text : {"Wed, Sep 28", "Tap to set the time"}) {
+          for (const char *text : {"Wed, Sep 28", "Set the time"}) {
             lv_label_set_text(id(c_date), text);
             for (int m = 1; m < 1440; m++) {
               id(place).execute(m);
               lv_obj_update_layout(id(c_sky));
-              auto d = look(id(c_date)), l = look(id(c_logo)), b = look(id(c_setup));
+              auto d = look(id(c_date)), l = look(id(c_logo)), b = look(id(c_setup)), g = look(id(c_gear));
               if (d.x2 + 6 > l.x1 && d.x1 < l.x2 + 6) bad++;
               if (d.x2 + 6 > b.x1 && d.x1 < b.x2 + 6) bad++;
               if (b.x1 < l.x2 && b.x2 > l.x1) bad++;
+              if (b.x2 + 6 > g.x1) bad++;
             }
           }
           ESP_LOGI("test", "top row overlaps (want 0): %d", bad);
@@ -130,12 +139,13 @@ esphome:
           }
           for (int i = 0; i < 3; i++) lv_obj_send_event(id(y_rm), LV_EVENT_CLICKED, nullptr);
           id(go).execute(1);
-          ESP_LOGI("test", "three less (want 68, 49): %s", lv_label_get_text(id(c_room)));
+          ESP_LOGI("test", "three less (want 68 and 49): %s", lv_label_get_text(id(c_room)));
           id(room_adj) = 0;
           float was = id(wx_temp); id(wx_temp) = 104; id(wx_hi) = 104; id(wx_lo) = 100; id(wx_code) = 95;
           id(draw).execute(); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("room_hot.bmp", 0, 0);
           lv_area_t t, w, p; lv_obj_get_coords(id(c_temp), &t); lv_obj_get_coords(id(c_wx), &w); lv_obj_get_coords(id(c_baro), &p);
-          ESP_LOGI("test", "104 degrees, gaps (want over 8): %d %d", (int) (w.x1 - t.x2), (int) (p.x1 - w.x2));
+          lv_area_t in_; lv_obj_get_coords(id(c_room), &in_);
+          ESP_LOGI("test", "104 degrees, gaps (want over 8): %d %d %d", (int) (w.x1 - t.x2), (int) (p.x1 - w.x2), (int) (in_.x1 - p.x2));
           id(wx_temp) = was; id(wx_hi) = 52; id(wx_lo) = 31; id(wx_code) = 2;
           id(offline) = true; id(draw).execute(); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("room_off.bmp", 0, 0); id(offline) = false;
           fam::room = fam::Room();
@@ -152,9 +162,9 @@ esphome:
           for (int m = 1; m < 1440; m++) {
             id(place).execute(m);
             lv_obj_update_layout(id(c_sky));
-            auto a = look(id(c_time)), d = look(id(c_date)), l = look(id(c_logo));
+            auto a = look(id(c_time)), d = look(id(c_date)), l = look(id(c_logo)), g = look(id(c_gear));
             if (a.x1 < 4 || a.x2 > 475 || d.x1 < 4 || d.x2 > 475) bad++;
-            if (d.x2 >= l.x1 && d.x1 <= l.x2) bad++;
+            if (d.x1 <= l.x2 || d.x2 >= g.x1) bad++;
           }
           ESP_LOGI("test", "clock face out of place (want 0): %d", bad);
           auto t = id(now).now();
@@ -173,7 +183,7 @@ esphome:
           ESP_LOGI("test", "40 sky steps took %d ms on this PC", (int) (millis() - took));
           id(wx_rise) = rise; id(wx_set) = set; id(wx_code) = 2;
       - lambda: |-
-          struct { int page; const char *name; } all[] = {{0, "boot"}, {2, "night"}, {4, "baro"}, {6, "menu"}, {7, "set"}, {8, "send"}, {9, "type"}, {10, "lake"}, {14, "prefs"}, {16, "screen"}, {19, "sound"}, {20, "tone"}, {17, "update"}, {11, "visit"}};
+          struct { int page; const char *name; } all[] = {{0, "boot"}, {2, "night"}, {4, "baro"}, {6, "menu"}, {7, "set"}, {8, "send"}, {9, "type"}, {10, "lake"}, {14, "prefs"}, {16, "screen"}, {19, "sound"}, {20, "tone"}, {17, "update"}, {24, "edit"}};
           {
             // Button chimes: on a button yes; on a keyboard key, at night or switched off no.
             auto tap = [&](lv_obj_t *o) { lv_indev_send_event(lv_indev_get_next(nullptr), LV_EVENT_CLICKED, o); };
@@ -198,9 +208,19 @@ esphome:
             lv_refr_now(nullptr);
             id(screen).take_snapshot_or_log(std::string(p.name) + ".bmp", 0, 0);
           }
-          // Next, then "Yes, add it", by pressing the real buttons.
-          lv_obj_t *next = lv_obj_get_child(lv_screen_active(), -1);
-          lv_obj_send_event(next, LV_EVENT_CLICKED, nullptr);
+          // A visit, by the real buttons: the lake house page, a day, a later day, a time, "Yes, add it".
+          id(go).execute(10);
+          lv_obj_send_event(lv_obj_get_child(lv_screen_active(), -1), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "plan a visit opens the month (want 11): %d", (int) id(lv).get_current_page());
+          for (int i = 0; i < 9; i++) { lv_obj_send_event(id(v_next), LV_EVENT_CLICKED, nullptr); }
+          for (int i = 0; i < 9; i++) { lv_obj_send_event(id(v_prev), LV_EVENT_CLICKED, nullptr); }
+          auto &c = fam::calendar;
+          ESP_LOGI("test", "there and back (want 1): %d", c.first() <= c.today && c.today - c.first() < 31);
+          lv_refr_now(nullptr); id(screen).take_snapshot_or_log("visit.bmp", 0, 0);
+          id(pick_day).execute(c.today + 9); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("visit2.bmp", 0, 0);
+          id(pick_day).execute(c.today + 11);
+          lv_obj_send_event(id(w_t2), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "sure page (want 12), 7 PM (want 2), two nights: %d %d %s, %s", (int) id(lv).get_current_page(), id(v_slot), lv_label_get_text(id(w_sum)), lv_label_get_text(id(w_stay)));
           lv_refr_now(nullptr);
           id(screen).take_snapshot_or_log("sure.bmp", 0, 0);
           lv_obj_send_event(lv_obj_get_child(lv_screen_active(), -1), LV_EVENT_CLICKED, nullptr);
@@ -318,7 +338,7 @@ esphome:
           id(go).execute(1);
           ESP_LOGI("test", "sample over (want -1): %d", fam::backdrop.playing());
           auto t = id(now).now(); int min = id(alarm_min); bool on = id(alarm_on);
-          id(air) = 0; id(alarm_on) = true; id(alarm_rep) = 0; id(a_done) = 0; id(alarm_min) = (t.hour * 60 + t.minute + 1) % 1440;
+          id(air) = 0; id(alarm_on) = true; id(alarm_rep) = 0; id(alarm_min) = (t.hour * 60 + t.minute + 1) % 1440; fam::alarms.reset();
           ESP_LOGI("test", "radio on, once, follows");
           id(tick).execute(); id(tick).execute();
           ESP_LOGI("test", "early (want 1): %d", id(early));
@@ -330,7 +350,7 @@ esphome:
       - lambda: |-
           // Alarm for this very minute, over the picture and the rain
           auto t = id(now).now();
-          id(alarm_min) = t.hour * 60 + t.minute; id(a_done) = 0; id(tick).execute();
+          id(alarm_min) = t.hour * 60 + t.minute; fam::alarms.reset(); id(tick).execute();
           ESP_LOGI("test", "ringing state (want 2), rain gone (want -1): %d %d", id(a_state), fam::backdrop.playing());
       - delay: 200ms
       - snapshot.take: {id: screen, filename: alarm.bmp}
@@ -339,15 +359,71 @@ esphome:
           ESP_LOGI("test", "snoozed (want 3): %d", id(a_state));
           id(tick).execute();
           ESP_LOGI("test", "still snoozed (want 3): %d", id(a_state));
-          id(go).execute(7); lv_obj_send_event(id(s_onb), LV_EVENT_CLICKED, nullptr); id(tick).execute();
+          id(go).execute(7); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("snoozing.bmp", 0, 0);
+          lv_obj_send_event(id(s_b0), LV_EVENT_CLICKED, nullptr); id(tick).execute();
           ESP_LOGI("test", "stop snoozing (want 0, alarm still on 1): %d %d", id(a_state), id(alarm_on));
-          id(a_state) = 3;
-          id(a_since) -= 541; id(tick).execute();
-          ESP_LOGI("test", "rings again (want 2): %d", id(a_state));
-          lv_obj_send_event(id(r_stop), LV_EVENT_CLICKED, nullptr);
-          id(tick).execute();
+          // The second alarm, set with the real buttons to this very minute: that means tomorrow.
+          lv_obj_send_event(id(s_1), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "second alarm's own page (want 24, Alarm 2): %d, %s", (int) id(lv).get_current_page(), lv_label_get_text(id(e_title)));
+          int first_min = id(alarm_min);
+          id(alarm2_min) = first_min - first_min % 5; id(alarm2_on) = false;
+          lv_obj_send_event(lv_obj_get_child(lv_screen_active(), 6), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "an hour later (want 60), first untouched (want 1): %d %d", (id(alarm2_min) - (first_min - first_min % 5) + 1440) % 1440, id(alarm_min) == first_min);
+          lv_obj_send_event(id(e_d1), LV_EVENT_CLICKED, nullptr); ESP_LOGI("test", "weekdays (want 1 0): %d %d", id(alarm2_rep), id(alarm_rep));
+          lv_obj_send_event(id(e_d0), LV_EVENT_CLICKED, nullptr);
+          id(alarm2_min) = first_min; lv_obj_send_event(id(e_onb), LV_EVENT_CLICKED, nullptr); id(tick).execute();
+          ESP_LOGI("test", "switched on at its own minute: quiet (want on 1, state 0): %d %d", id(alarm2_on), id(a_state));
+          // Both at the same time: one ring, one Stop.
+          fam::alarms.reset(); id(tick).execute();
+          ESP_LOGI("test", "both ring (want 2, page 3): %d page %d", id(a_state), (int) id(lv).get_current_page());
+          lv_obj_send_event(id(r_stop), LV_EVENT_CLICKED, nullptr); id(tick).execute();
           ESP_LOGI("test", "stopped and stays stopped (want 0, page 21, the hug is back): %d page %d", id(a_state), (int) id(lv).get_current_page());
+          // The first snoozed, the second rings and is stopped: the first is still coming back.
+          id(alarm2_on) = false; fam::alarms.reset(); id(tick).execute();
+          lv_obj_send_event(id(r_snooze), LV_EVENT_CLICKED, nullptr);
+          id(alarm2_on) = true; id(tick).execute();
+          ESP_LOGI("test", "second rings over the first's snooze (want 2): %d", id(a_state));
+          lv_obj_send_event(id(r_stop), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "first still snoozed (want 3, 1 0): %d, %d %d", id(a_state), fam::alarms.snoozed(0), fam::alarms.snoozed(1));
+          fam::alarms.cancel(0); id(a_state) = fam::alarms.state(); id(alarm2_on) = false;
           id(clear_note).execute();
+      - delay: 300ms
+      # A finger on the glass: every button on the clock face, and a day in the month.
+      - lambda: 'id(notes).clear(); id(go).execute(1);'
+      - delay: 300ms
+      - script.execute: {id: touch, x: 68, y: 278, want: 10, name: "lake house"}
+      - script.wait: touch
+      - script.execute: {id: touch, x: 179, y: 278, want: 6, name: "messages, two people"}
+      - script.wait: touch
+      - script.execute: {id: touch, x: 282, y: 278, want: 7, name: "alarm"}
+      - script.wait: touch
+      - script.execute: {id: touch, x: 377, y: 278, want: 23, name: "sounds"}
+      - script.wait: touch
+      - script.execute: {id: touch, x: 433, y: 35, want: 14, name: "gear"}
+      - script.wait: touch
+      - script.execute: {id: touch, x: 60, y: 210, want: 4, name: "weather"}
+      - script.wait: touch
+      # The chevron closes the row and opens it again; what was under a button does nothing meanwhile.
+      - script.execute: {id: touch, x: 446, y: 278, want: 1, name: "chevron"}
+      - script.wait: touch
+      - lambda: |-
+          ESP_LOGI("test", "row closed (want 0), lake house hidden (want 1), its time shown: %d %d %s", id(bar_open), lv_obj_has_flag(id(c_lake), LV_OBJ_FLAG_HIDDEN), lv_label_get_text(id(c_shut)));
+          lv_refr_now(nullptr); id(screen).take_snapshot_or_log("closed.bmp", 0, 0);
+          id(offline) = true; id(draw).execute(); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("closed_off.bmp", 0, 0);
+          id(bar_open) = true; id(draw).execute(); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("open_off.bmp", 0, 0);
+          id(offline) = false; id(bar_open) = false; id(draw).execute();
+      - script.execute: {id: touch, x: 80, y: 285, want: 7, name: "alarm line"}
+      - script.wait: touch
+      - script.execute: {id: touch, x: 200, y: 230, want: 4, name: "weather, moved down"}
+      - script.wait: touch
+      - script.execute: {id: touch, x: 432, y: 285, want: 1, name: "chevron again"}
+      - script.wait: touch
+      - lambda: 'ESP_LOGI("test", "row open (want 1 0): %d %d", id(bar_open), lv_obj_has_flag(id(c_lake), LV_OBJ_FLAG_HIDDEN));'
+      - lambda: 'id(plan_visit).execute(); fam::calendar.turn(1); id(draw).execute();'
+      - delay: 200ms
+      - script.execute: {id: touch, x: 240, y: 180, want: -1, name: "a day"}
+      - script.wait: touch
+      - lambda: 'ESP_LOGI("test", "the day under the finger (want 1): %d", fam::calendar.from == fam::calendar.day_at(3, (180 - 78) * fam::calendar.rows() / 240)); id(home).execute();'
       - delay: 300ms
       - lambda: |-
           // Wi-Fi: scan, pick the first (locked) network, type a password, done.
@@ -389,3 +465,18 @@ esphome:
           id(screen).take_snapshot_or_log("offclock.bmp", 0, 0);
       - delay: 300ms
       - lambda: "exit(0);"
+script:
+  - id: touch
+    parameters: {x: int, y: int, want: int, name: string}
+    then:
+      - lambda: |-
+          SDL_Event e{}; e.type = SDL_MOUSEBUTTONDOWN; e.button.windowID = 1; e.button.button = 1; e.button.state = SDL_PRESSED; e.button.x = x; e.button.y = y; SDL_PushEvent(&e);
+      - delay: 150ms
+      - lambda: |-
+          SDL_Event e{}; e.type = SDL_MOUSEBUTTONUP; e.button.windowID = 1; e.button.button = 1; e.button.x = x; e.button.y = y; SDL_PushEvent(&e);
+      - delay: 200ms
+      - lambda: |-
+          if (want < 0) return;
+          ESP_LOGI("test", "touched %s (want %d): %d", name.c_str(), want, (int) id(lv).get_current_page());
+          id(go).execute(1);
+      - delay: 200ms
