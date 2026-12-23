@@ -391,6 +391,8 @@ esphome:
       # A finger on the glass: every button on the clock face, and a day in the month.
       - lambda: 'id(notes).clear(); id(go).execute(1);'
       - delay: 300ms
+      - lambda: 'lv_display_trigger_activity(nullptr); id(bar_open) = true; id(draw).execute();'
+      - delay: 200ms
       - script.execute: {id: touch, x: 68, y: 278, want: 10, name: "lake house"}
       - script.wait: touch
       - script.execute: {id: touch, x: 179, y: 278, want: 6, name: "messages, two people"}
@@ -419,6 +421,17 @@ esphome:
       - script.execute: {id: touch, x: 432, y: 285, want: 1, name: "chevron again"}
       - script.wait: touch
       - lambda: 'ESP_LOGI("test", "row open (want 1 0): %d %d", id(bar_open), lv_obj_has_flag(id(c_lake), LV_OBJ_FLAG_HIDDEN));'
+      # Left alone, the row hides by itself after 15 seconds, and one touch of the chevron brings it back for 15 more.
+      - delay: 12s
+      - lambda: 'ESP_LOGI("test", "12 seconds: still open (want 1): %d", id(bar_open));'
+      - delay: 5s
+      - lambda: |-
+          ESP_LOGI("test", "17 seconds: hidden (want 0), chevron there (want 0), back in place (want 248): %d %d %d", id(bar_open), lv_obj_has_flag(id(c_chev), LV_OBJ_FLAG_HIDDEN), (int) lv_obj_get_y(id(c_bar)));
+          lv_refr_now(nullptr); id(screen).take_snapshot_or_log("hidden.bmp", 0, 0);
+      - script.execute: {id: touch, x: 432, y: 285, want: 1, name: "chevron after hiding"}
+      - script.wait: touch
+      - delay: 10s
+      - lambda: 'ESP_LOGI("test", "back, and stays (want 1): %d", id(bar_open));'
       - lambda: 'id(plan_visit).execute(); fam::calendar.turn(1); id(draw).execute();'
       - delay: 200ms
       - script.execute: {id: touch, x: 240, y: 180, want: -1, name: "a day"}

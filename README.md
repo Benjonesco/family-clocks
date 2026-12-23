@@ -16,6 +16,8 @@ A message can carry a picture: `"show": "heart"` (or hug, night, morning, thinki
 
 Two alarms, each with its own time, days and on/off; the wake-up sound is shared. `common/alarms.h` decides when to ring. If one starts while the other rings, they share one ring and Stop or Snooze answers both. If one starts while the other is snoozed, Stop ends only the one ringing and the snoozed one still comes back; Snooze gives nine quiet minutes, then both.
 
+The row of buttons under the clock hides after 15 seconds without a touch, and the chevron brings it back.
+
 ## Planning a visit
 
 `common/calendar.h` draws the month and keeps the arrival and leaving day. Up to 180 days ahead and 21 nights, a little less than the lake house accepts.

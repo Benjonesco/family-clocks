@@ -278,7 +278,9 @@ script:
           // Still only "available": the first try failed, or an alarm was on. ESPHome won't announce the same version twice.
           if (st == update::UPDATE_STATE_AVAILABLE) { id(install_update).execute(); if (id(fw_line) != "Checking...") return; }
           if (id(fw_line) != "Checking...") return;
-          id(fw_line) = st == update::UPDATE_STATE_NO_UPDATE ? "Up to date" : st == update::UPDATE_STATE_AVAILABLE ? "An update is ready" : "Couldn't check. Try again later.";
+          // The state is the last check that worked. A failed one leaves it as it was and sets the error flag.
+          bool failed = id(new_version).status_has_error();
+          id(fw_line) = failed ? "Couldn't check. Try again later." : st == update::UPDATE_STATE_NO_UPDATE ? "Up to date" : st == update::UPDATE_STATE_AVAILABLE ? "An update is ready" : "Couldn't check. Try again later.";
 
   # Search until something turns up or they leave the page. The first tries often find nothing while the radio is waking.
   - id: scan_wifi

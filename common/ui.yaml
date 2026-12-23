@@ -62,7 +62,6 @@ globals:
   - {id: soft_vol, type: int, restore_value: true, initial_value: "70"}      # chimes; the alarm has its own, above
   - {id: tone, type: int, restore_value: true, initial_value: "1"}          # which alarm tone, see sounds.h
   - {id: climb, type: bool, restore_value: true, initial_value: "true"}      # the alarm starts soft and gets louder
-  - {id: bar_open, type: bool, restore_value: true, initial_value: "true"}      # the row of buttons under the clock
   - {id: taps, type: bool, restore_value: true, initial_value: "true"}
   - {id: greet, type: bool, initial_value: "true"}      # the welcome tone is still to come
   - {id: k_town, type: std::string, restore_value: true, max_restore_data_length: 40}
@@ -82,6 +81,7 @@ globals:
   # The two alarms together, a copy of alarms.h's state: 0 waiting, 1 sunrise, 2 ringing, 3 snoozed
   - {id: a_state, type: int, initial_value: "0"}
   - {id: a_edit, type: int, initial_value: "0"}      # which one is being changed
+  - {id: bar_open, type: bool, initial_value: "true"}      # the row of buttons under the clock; hides by itself
   - {id: peek_until, type: uint32_t, initial_value: "0"}
   - {id: online, type: bool, initial_value: "false"}
   - {id: has_wifi, type: bool, restore_value: true, initial_value: "false"}   # a network has been set up
@@ -585,7 +585,25 @@ script:
             if (((page == 1 || page == 5 || page == 21) && night) || (page == 2 && !night)) id(home).execute();
           }
           if (id(air) == 3 && fam::backdrop.playing() == fam::RADIO) fam::backdrop.stop();       // gave up on the station
+          if (id(bar_open) && id(lv).get_current_page() == 1 && lv_display_get_inactive_time(nullptr) >= 15000) id(bar_hide).execute();
           id(draw).execute();
+
+  # Nobody has touched the clock for a while: the row of buttons slides off the bottom. The chevron brings it back.
+  - id: bar_hide
+    then:
+      - lambda: |-
+          lv_anim_t a;
+          lv_anim_init(&a);
+          lv_anim_set_var(&a, id(c_bar));
+          lv_anim_set_values(&a, 248, 330);
+          lv_anim_set_duration(&a, 300);
+          lv_anim_set_exec_cb(&a, [](void *bar, int32_t y) { lv_obj_set_y((lv_obj_t *) bar, y); });
+          lv_anim_set_completed_cb(&a, [](lv_anim_t *) {
+            lv_obj_set_y(id(c_bar), 248);
+            if (lv_display_get_inactive_time(nullptr) >= 15000) id(bar_open) = false;      // not if somebody just reached for it
+            id(draw).execute();
+          });
+          lv_anim_start(&a);
 
   # Nothing leaves the clock for the first five seconds, so Undo really does take it back.
   - id: send_note
