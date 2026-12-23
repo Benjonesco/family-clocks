@@ -18,6 +18,10 @@ A message can carry a picture: `"show": "heart"` (or hug, night, morning, thinki
 
 If the clock wakes someone with a sound or the radio, the chosen alarm tone takes over after a few seconds of silence, or after five minutes without an answer.
 
+## Room sensor
+
+Optional: an SHT40, SHT41 or SHT45 on the board's I2C socket (3.3V, GND, IO15 to SCL, IO16 to SDA). The clock finds it by itself and shows the room's temperature and humidity; without one nothing changes. Settings, Screen has a correction for warmth from the clock itself. Don't use an AHT20: it has the same address as the touchscreen.
+
 ## Updates
 
 `mom-and-dad-test.yaml` builds a trial version that follows its own update file, so the real clock never gets it.

@@ -8,6 +8,7 @@ esphome:
     - common/sounds.h
     - common/backdrop.h
     - common/show.h
+    - common/room.h
   on_boot:
     priority: -100
     then:
@@ -95,6 +96,8 @@ globals:
   - {id: play_vol, type: int, restore_value: true, initial_value: "40"}      # sleep sounds and radio
   - {id: play_mins, type: int, restore_value: true, initial_value: "30"}     # sleep timer; 0 is until stopped
   - {id: wake_with, type: int, restore_value: true, initial_value: "-1"}     # a sleep sound or the radio instead of the tone
+  - {id: room_adj, type: int, restore_value: true, initial_value: "0"}      # degrees added to the room sensor's reading
+  - {id: msg_set, type: bool, initial_value: "false"}      # the message service has been set up
   - {id: early, type: bool, initial_value: "false"}      # the station is being fetched a minute before it is needed
   - {id: air, type: int, initial_value: "0"}       # the radio: 0 off, 1 connecting, 2 playing, 3 gave up
   - {id: v_nights, type: int, initial_value: "2"}
@@ -206,6 +209,8 @@ script:
           std::string al = id(alarm_on) ? fam::clock12(id(alarm_min) / 60, id(alarm_min) % 60, true) : "Off";
           bool fresh_box = !id(has_wifi) && !id(offline), solo = id(offline) || fresh_box;     // solo: no internet pages
           bool wx = !solo && id(wx_at) > 0 && stamp - id(wx_at) < 3 * 3600;
+          bool inside = fam::room.ok(millis());      // a room sensor is attached and answering
+          int in_f = inside ? fam::room.degrees(id(room_adj)) : 0, in_h = inside ? fam::room.humidity(id(room_adj)) : 0;
           char b[96];
           auto put = [](lv_obj_t *o, const std::string &s) { if (s != lv_label_get_text(o)) lv_label_set_text(o, s.c_str()); };
           static int moved = -1;
@@ -213,9 +218,9 @@ script:
             moved = t.minute;
             int m = t.hour * 60 + t.minute;
             auto day = fam::nudge(m, 10, 9), dark = fam::nudge(m, 22, 26);
-            for (lv_obj_t *o : {id(c_date), id(c_time), id(c_temp), id(c_wx), id(c_baro), id(c_alarm), id(c_logo), id(c_setup)})
+            for (lv_obj_t *o : {id(c_date), id(c_time), id(c_room), id(c_temp), id(c_wx), id(c_baro), id(c_alarm), id(c_logo), id(c_setup)})
               lv_obj_set_style_translate_y(o, day.y, LV_PART_MAIN);
-            for (lv_obj_t *o : {id(c_temp), id(c_wx), id(c_baro), id(c_alarm)}) lv_obj_set_style_translate_x(o, day.x, LV_PART_MAIN);
+            for (lv_obj_t *o : {id(c_room), id(c_temp), id(c_wx), id(c_baro), id(c_alarm)}) lv_obj_set_style_translate_x(o, day.x, LV_PART_MAIN);
             // An unread note can stay up for days, so it moves too.
             lv_obj_t *note = lv_obj_get_parent(id(n_text));
             for (uint32_t i = 0; i < lv_obj_get_child_count(note); i++) {
@@ -248,7 +253,16 @@ script:
               snprintf(b, sizeof b, "%.0f°", id(wx_temp)); put(id(c_temp), b);
               snprintf(b, sizeof b, "%s\nHigh %.0f, low %.0f", fam::weather_text(id(wx_code), id(wx_day)), id(wx_hi), id(wx_lo)); put(id(c_wx), b);
               snprintf(b, sizeof b, "%.2f in\n%s", id(wx_inhg), fam::trend_text(id(wx_change))); put(id(c_baro), b);
-            } else { put(id(c_temp), ""); put(id(c_wx), solo ? "" : id(online) ? "Weather is\non its way" : millis() < 45000 ? "" : "No internet"); put(id(c_baro), ""); }
+            } else { put(id(c_temp), ""); put(id(c_wx), solo ? "" : id(k_town).empty() ? "Tap here to choose\nyour weather town" : id(online) ? "Weather is\non its way" : millis() < 45000 ? "" : "No internet"); put(id(c_baro), ""); }
+            // The room: a line of its own under the time, or the weather's place on a clock without internet.
+            if (inside && solo) {
+              snprintf(b, sizeof b, "%d°", in_f); put(id(c_temp), b);
+              snprintf(b, sizeof b, "Inside\nHumidity %d%%", in_h); put(id(c_wx), b);
+            }
+            if (inside && !solo) { snprintf(b, sizeof b, "Inside %d°, humidity %d%%", in_f, in_h); put(id(c_room), b); } else put(id(c_room), "");
+            lv_point_t wide;      // three digits need more room
+            lv_text_get_size(&wide, lv_label_get_text(id(c_temp)), id(f_big).get_lv_font(), 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+            lv_obj_set_x(id(c_wx), std::max(114, 20 + (int) wide.x + 14));
             id(place).execute(ok ? t.hour * 60 + t.minute : 0);
             auto s = fam::sky_at(ok ? t.hour * 60 + t.minute : 720, id(wx_rise), id(wx_set), wx && fam::grey_sky(id(wx_code)));
             static uint32_t last = 1;
@@ -266,7 +280,7 @@ script:
           } else if (page == 2) {
             put(id(d_time), hm);
             lv_obj_set_hidden(id(d_stop), fam::backdrop.playing() < 0);
-            put(id(d_alarm), id(a_state) == 3 ? "Snoozing" : id(alarm_on) ? "Alarm " + al : "");
+            put(id(d_alarm), id(a_state) == 3 ? "Snoozing" : (inside ? "Room " + std::to_string(in_f) + "°" + (id(alarm_on) ? "     " : "") : "") + (id(alarm_on) ? "Alarm " + al : ""));
           } else if (page == 3) {
             put(id(r_time), hm);
             static bool painted = false;
@@ -281,9 +295,10 @@ script:
               snprintf(b, sizeof b, "%.2f", id(wx_inhg)); put(id(p_value), b);
               put(id(p_words), std::string(fam::trend_text(id(wx_change))) + "\n" + fam::baro_words(id(wx_inhg), id(wx_change)));
             } else { put(id(p_value), "--"); put(id(p_words), "Waiting for\nthe weather"); }
+            if (inside) { snprintf(b, sizeof b, "Inside %d°\nHumidity %d%%", in_f, in_h); put(id(p_room), b); } else put(id(p_room), "");
           } else if (page == 7) {
             put(id(s_time), fam::clock12(id(alarm_min) / 60, id(alarm_min) % 60, true));
-            put(id(s_on), id(alarm_on) ? "Alarm is on" : "Alarm is off");
+            put(id(s_on), id(a_state) == 3 ? "Stop snoozing" : id(alarm_on) ? "Alarm is on" : "Alarm is off");
             lv_obj_set_style_bg_color(id(s_onb), lv_color_hex(id(alarm_on) ? 0x2E7D4F : 0x3A4B5E), LV_PART_MAIN);
             put(id(s_rep), fam::repeat_text(id(alarm_rep)));
           } else if (page == 14) {
@@ -294,6 +309,7 @@ script:
             lv_obj_set_hidden(id(z_snd), !solo);
             put(id(z_town), solo ? (ok ? t.strftime("%b ") + std::to_string(t.day_of_month) + ", " + hm : "Not set") : id(k_town).empty() ? "Not set" : id(k_town));
             put(id(z_upd), "Version ${version}");
+            put(id(z_mst), id(msg_up) ? "Connected" : id(msg_set) ? "Not connected" : "Connect the family");
           } else if (page == 18) {
             static const char *months[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
             auto &v = id(set_at);
@@ -307,6 +323,9 @@ script:
             put(id(y_to), fam::clock12(id(n_to), 0, true));
             put(id(y_nl), std::to_string(id(n_light)) + "%");
             put(id(y_dl), std::to_string(id(d_light)) + "%");
+            // Only with a sensor: lets them match it to a thermometer they trust.
+            for (lv_obj_t *o : {id(y_rn), id(y_rm), id(y_rt), id(y_rp)}) lv_obj_set_hidden(o, !inside);
+            put(id(y_rt), std::to_string(in_f) + "°");
           } else if (page == 19) {
             put(id(y_chm), id(soft_vol) == 0 ? "Off" : std::to_string(id(soft_vol)) + "%");
             put(id(y_vol), std::to_string(id(wake_vol)) + "%");
@@ -810,6 +829,7 @@ lvgl:
               - image: {id: c_front, src: i_front, x: -60, y: 170, image_recolor: 0x1D4A73, image_recolor_opa: COVER}
               - label: {id: c_date, text: "", x: 22, y: 20}
               - label: {id: c_time, text: "", x: 18, y: 44, text_font: f_huge, text_letter_space: -3}
+              - label: {id: c_room, text: "", x: 22, y: 208}
               - label: {id: c_temp, text: "", x: 20, y: 246, text_font: f_big}
               - label: {id: c_wx, text: "", x: 114, y: 254, text_font: f_small}
               - label: {id: c_baro, text: "", x: 276, y: 254, text_font: f_small}
@@ -817,7 +837,7 @@ lvgl:
               - image: {id: c_logo, src: i_logo_small, align: TOP_RIGHT, x: -20, y: 18, image_recolor: 0xFFFFFF, image_recolor_opa: COVER}
         # Touch areas: bottom left opens the barometer, bottom right the alarm, anywhere else the menu.
         - obj: {styles: plain, x: 0, y: 0, width: 480, height: 236, on_click: [{lambda: "if (id(has_wifi) && !id(offline)) id(go).execute(6); else if (id(now).now().is_valid()) id(go).execute(14); else id(set_time).execute();"}]}
-        - obj: {styles: plain, x: 0, y: 236, width: 360, height: 84, on_click: [{lambda: "id(go).execute(id(has_wifi) && !id(offline) ? 4 : 14);"}]}
+        - obj: {styles: plain, x: 0, y: 236, width: 360, height: 84, on_click: [{lambda: "if (!id(has_wifi) || id(offline)) id(go).execute(14); else if (id(k_town).empty()) id(open_keys).execute(2, std::string(\"Town or ZIP code\")); else id(go).execute(4);"}]}
         - obj: {styles: plain, x: 360, y: 236, width: 120, height: 84, on_click: {script.execute: {id: go, page: 7}}}
         # Out of the box only: gone once Wi-Fi is set up or turned down.
         - button: {id: c_setup, styles: btn, hidden: true, x: 306, y: 13, width: 156, height: 40, radius: 20, bg_color: 0xFFFFFF, bg_opa: 22%, ext_click_area: 12, widgets: [{label: {id: c_pill, text: "Set up Wi-Fi", align: CENTER, text_font: f_small}}], on_click: [{lambda: "if (fam::backdrop.playing() >= 0) id(play).execute(-1); else id(setup_wifi).execute();"}]}
@@ -901,7 +921,8 @@ lvgl:
         - image: {src: i_logo_mid, x: 133, y: 212, image_recolor: 0xFFFFFF, image_recolor_opa: COVER}
         - label: {id: p_value, text: "--", x: 314, y: 58, text_font: f_big}
         - label: {text: "inches of mercury", x: 316, y: 112, styles: soft}
-        - label: {id: p_words, text: "", x: 316, y: 158}
+        - label: {id: p_words, text: "", x: 316, y: 150}
+        - label: {id: p_room, text: "", x: 316, y: 246, styles: soft}
 
     - id: pg_note    # 5
       bg_color: 0xF4F1EA
@@ -1006,7 +1027,7 @@ lvgl:
             width: 212
             height: 64
             widgets: [{label: {id: s_on, text: "", align: CENTER}}]
-            on_click: [{lambda: "id(alarm_on) = !id(alarm_on); id(a_done) = 0; if (id(a_state) == 3) id(a_state) = 0; id(draw).execute();"}]
+            on_click: [{lambda: "if (id(a_state) == 3) { id(a_state) = 0; id(a_done) = id(now).now().timestamp; } else { id(alarm_on) = !id(alarm_on); id(a_done) = 0; } id(draw).execute();"}]
         - button:
             styles: btn
             x: 248
@@ -1233,7 +1254,7 @@ lvgl:
             height: 70
             widgets:
               - label: {text: "Messages", align: CENTER, y: -12}
-              - label: {text: "Connect the family", align: CENTER, y: 14, width: 196, text_align: CENTER, long_mode: DOT, styles: soft}
+              - label: {id: z_mst, text: "", align: CENTER, y: 14, width: 196, text_align: CENTER, long_mode: DOT, styles: soft}
             on_click: [{lambda: 'id(open_keys).execute(4, std::string("Message service address"));'}]
 
     - id: pg_pick    # 15
@@ -1273,6 +1294,11 @@ lvgl:
         - button: {styles: btn, x: 236, y: 219, width: 58, height: 43, widgets: [{label: {text: "-", align: CENTER, text_font: f_head}}], on_click: [{lambda: "id(d_light) = std::max(20, id(d_light) - 10); id(backlight).execute(id(d_light)); id(draw).execute();"}]}
         - label: {id: y_dl, text: "", x: 298, y: 228, width: 100, text_align: CENTER}
         - button: {styles: btn, x: 402, y: 219, width: 58, height: 43, widgets: [{label: {text: "+", align: CENTER, text_font: f_head}}], on_click: [{lambda: "id(d_light) = std::min(100, id(d_light) + 10); id(backlight).execute(id(d_light)); id(draw).execute();"}]}
+
+        - label: {id: y_rn, text: "Room temperature", x: 22, y: 277}
+        - button: {id: y_rm, styles: btn, x: 236, y: 268, width: 58, height: 43, widgets: [{label: {text: "-", align: CENTER, text_font: f_head}}], on_click: [{lambda: "id(room_adj) = std::max(-15, id(room_adj) - 1); id(draw).execute();"}]}
+        - label: {id: y_rt, text: "", x: 298, y: 277, width: 100, text_align: CENTER}
+        - button: {id: y_rp, styles: btn, x: 402, y: 268, width: 58, height: 43, widgets: [{label: {text: "+", align: CENTER, text_font: f_head}}], on_click: [{lambda: "id(room_adj) = std::min(15, id(room_adj) + 1); id(draw).execute();"}]}
 
     - id: pg_update  # 17
       bg_color: 0x0F2136

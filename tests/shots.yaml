@@ -6,6 +6,7 @@ esphome:
   on_boot:
     priority: -200
     then:
+      - lambda: "id(n_from) = id(n_to) = 0;"      # the same result at any time of day
       # First start: nothing is set up, so the clock must lead the way by itself.
       - delay: 6s
       - snapshot.take: {id: screen, filename: first.bmp}
@@ -85,6 +86,7 @@ esphome:
       - delay: 3500ms
       - lambda: 'ESP_LOGI("test", "and lands on the clock (want 1 or 2): %d", (int) id(lv).get_current_page());'
       - lambda: |-
+          id(n_from) = 22; id(n_to) = 7;
           id(online) = true; id(msg_up) = true;
           id(wx_at) = id(now).now().timestamp; id(wx_temp) = 46.4; id(wx_hi) = 52; id(wx_lo) = 31; id(wx_code) = 2;
           id(wx_inhg) = 30.12; id(wx_change) = 0.04;
@@ -99,6 +101,42 @@ esphome:
           id(go).execute(1);
       - delay: 1500ms
       - snapshot.take: {id: screen, filename: clock.bmp}
+      - lambda: |-
+          // A room sensor appears, reads 71 degrees and 44 percent, is adjusted, and goes away again.
+          uint8_t in[6];
+          auto word = [&](int at, float v) { int n = lroundf(v * 65535); in[at] = n >> 8; in[at + 1] = n; in[at + 2] = fam::Room::sum(in + at); };
+          word(0, ((71 - 32) / 1.8f + 45) / 175); word(3, (44 + 6) / 125.0f);
+          ESP_LOGI("test", "no sensor, no room line (want empty): [%s]", lv_label_get_text(id(c_room)));
+          std::string before = lv_label_get_text(id(c_wx));
+          ESP_LOGI("test", "reading taken (want 1): %d", fam::room.take(in, millis()));
+          struct { int page; const char *name; } all[] = {{1, "room_clock"}, {2, "room_night"}, {4, "room_baro"}, {16, "room_screen"}};
+          for (auto &p : all) { id(go).execute(p.page); lv_refr_now(nullptr); id(screen).take_snapshot_or_log(std::string(p.name) + ".bmp", 0, 0); }
+          {
+            auto n = id(now).now(); int at = n.hour * 60 + n.minute, up = id(wx_rise), down = id(wx_set);
+            id(wx_rise) = at - 300; id(wx_set) = at + 300;
+            id(go).execute(1); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("room_day.bmp", 0, 0);
+            id(wx_rise) = up; id(wx_set) = down;
+            std::string town = id(k_town); time_t got = id(wx_at);
+            id(k_town) = ""; id(wx_at) = 0; id(draw).execute(); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("no_town.bmp", 0, 0);
+            lv_obj_send_event(lv_obj_get_child(lv_screen_active(), 2), LV_EVENT_CLICKED, nullptr);
+            ESP_LOGI("test", "no town: asks for it (want 9, mode 2): %d %d", (int) id(lv).get_current_page(), id(k_mode));
+            id(k_town) = town; id(wx_at) = got;
+          }
+          for (int i = 0; i < 3; i++) lv_obj_send_event(id(y_rm), LV_EVENT_CLICKED, nullptr);
+          id(go).execute(1);
+          ESP_LOGI("test", "three less (want 68, 49): %s", lv_label_get_text(id(c_room)));
+          id(room_adj) = 0;
+          float was = id(wx_temp); id(wx_temp) = 104; id(wx_hi) = 104; id(wx_lo) = 100; id(wx_code) = 95;
+          id(draw).execute(); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("room_hot.bmp", 0, 0);
+          lv_area_t t, w, p; lv_obj_get_coords(id(c_temp), &t); lv_obj_get_coords(id(c_wx), &w); lv_obj_get_coords(id(c_baro), &p);
+          ESP_LOGI("test", "104 degrees, gaps (want over 8): %d %d", (int) (w.x1 - t.x2), (int) (p.x1 - w.x2));
+          id(wx_temp) = was; id(wx_hi) = 52; id(wx_lo) = 31; id(wx_code) = 2;
+          id(offline) = true; id(draw).execute(); lv_refr_now(nullptr); id(screen).take_snapshot_or_log("room_off.bmp", 0, 0); id(offline) = false;
+          fam::room = fam::Room();
+          for (auto &q : all) id(go).execute(q.page);
+          ESP_LOGI("test", "unplugged: row hidden (want 1), night (want Alarm only): %d [%s]", lv_obj_has_flag(id(y_rt), LV_OBJ_FLAG_HIDDEN), lv_label_get_text(id(d_alarm)));
+          id(go).execute(1);
+          ESP_LOGI("test", "clock as before (want 1, empty): %d [%s]", before == lv_label_get_text(id(c_wx)), lv_label_get_text(id(c_room)));
       - lambda: |-
           // Every minute of a day, with the widest time and date: nothing off the screen, date clear of the logo.
           lv_label_set_text(id(c_time), "10:00");
@@ -295,6 +333,9 @@ esphome:
           ESP_LOGI("test", "snoozed (want 3): %d", id(a_state));
           id(tick).execute();
           ESP_LOGI("test", "still snoozed (want 3): %d", id(a_state));
+          id(go).execute(7); lv_obj_send_event(id(s_onb), LV_EVENT_CLICKED, nullptr); id(tick).execute();
+          ESP_LOGI("test", "stop snoozing (want 0, alarm still on 1): %d %d", id(a_state), id(alarm_on));
+          id(a_state) = 3;
           id(a_since) -= 541; id(tick).execute();
           ESP_LOGI("test", "rings again (want 2): %d", id(a_state));
           lv_obj_send_event(id(r_stop), LV_EVENT_CLICKED, nullptr);

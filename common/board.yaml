@@ -159,6 +159,27 @@ interval:
           ESP_LOGI("clock", "Up %us, memory free %uK, lowest %uK, largest block %uK", (unsigned) (millis() / 1000),
                    (unsigned) fam::black_box.spare / 1024, (unsigned) fam::black_box.least / 1024, (unsigned) fam::black_box.block / 1024);
 
+  # The optional room sensor. It needs a hundredth of a second to measure, so ask now and collect a little later.
+  - interval: 10s
+    then:
+      - lambda: |-
+          static bool there = false;
+          bool here = fam::room.ok(millis());
+          if (here != there) ESP_LOGI("clock", here ? "Room sensor found at 0x%02X" : "Room sensor stopped answering (0x%02X)", fam::room.address());
+          there = here;
+          uint8_t ask = fam::Room::MEASURE;
+          id(room_asked) = id(bus).write(fam::room.address(), &ask, 1) == i2c::ERROR_OK;
+          if (!id(room_asked)) fam::room.missed();
+      - delay: 20ms
+      - lambda: |-
+          uint8_t in[6];
+          if (!id(room_asked)) return;
+          if (id(bus).read(fam::room.address(), in, 6) == i2c::ERROR_OK) fam::room.take(in, millis());
+          else fam::room.missed();
+
+globals:
+  - {id: room_asked, type: bool, initial_value: "false"}
+
 script:
   - id: backlight
     parameters: {pct: int}

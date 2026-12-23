@@ -165,6 +165,12 @@ interval:
           }
   - interval: 15min
     then: {script.execute: get_weather}
+  # Missed, or back after the internet was down: don't wait for the next quarter of an hour.
+  - interval: 1min
+    then:
+      - if:
+          condition: {lambda: "auto t = id(now).now(); return id(online) && t.is_valid() && t.timestamp - id(wx_at) > 20 * 60;"}
+          then: {script.execute: get_weather}
   - interval: 1h
     then:
       - if:
@@ -221,7 +227,8 @@ script:
           if (want) {
             id(wlan).enable();
             if (!id(wlan).has_sta()) id(has_wifi) = false;      // the saved network is gone: offer the set-up again
-            if (id(k_host).empty()) return;     // not set up yet: a clock without messages
+            id(msg_set) = !id(k_host).empty();
+            if (!id(msg_set)) return;     // not set up yet: a clock without messages
             id(mq).set_broker_address(id(k_host));
             id(mq).set_password(id(k_pass));
             id(mq_wait) = true;       // switched on in `interval`, once the welcome tone is over
@@ -346,6 +353,7 @@ script:
       - lambda: |-
           id(k_host) = host;
           id(k_pass) = pass;
+          id(msg_set) = true;
           id(mq_wait) = false;
           id(mq).disable();
       - delay: 1s
