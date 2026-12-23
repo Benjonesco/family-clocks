@@ -10,7 +10,7 @@ int main() {
   assert(t[0].label == "Beverly Hills, California" && fabsf(t[0].lat - 34.09f) < 0.1f && fabsf(t[0].lon + 118.41f) < 0.1f && std::string(t[0].zone) == "America/Los_Angeles");
   assert(first("10001") == "New York, New York" && first("10001-1234") == "New York, New York" && first("00501") == "Holtsville, New York" && first("99999") == "-");
   assert(first("Salem, OR") == "Salem, Oregon" && first("salem oregon") == "Salem, Oregon" && find_towns("Salem").size() == 5 && find_towns("Salem OR").size() == 1);
-  assert(first("st. paul mn") == "Saint Paul, Minnesota" && first("Fort Worth") == "Fort Worth, Texas" && first("mt. pleasant, mi") == "Mount Pleasant, Michigan");
+  assert(first("st. paul mn") == "Saint Paul, Minnesota" && first("Fort Worth") == "Fort Worth, Texas" && first("mt. vernon, oh") == "Mount Vernon, Ohio");
   assert(first("Kansas City") == "Kansas City, Missouri" && first("new york") == "New York, New York" && first("Chicago") == "Chicago, Illinois");
   assert(first("Philadel") == "Philadelphia, Pennsylvania" && first("Zzyzzq") == "-" && first("") == "-" && first(",") == "-" && first("12") == "-");
   // Every town: its zone is one the clock knows, and it is somewhere in the US.

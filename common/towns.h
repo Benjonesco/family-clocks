@@ -101,7 +101,7 @@ inline std::vector<Town> find_towns(const std::string &typed) {
   std::stable_sort(out.begin(), out.end(), [](const Town &a, const Town &b) { return a.size > b.size; });
   // Named with its state: only that state's.
   if (!by_zip && !out.empty() && out[0].size >= 1000) while (out.back().size < 1000) out.pop_back();
-  // "Mt Pleasant" beside "Mount Pleasant" is the same place.
+  // "Mt Vernon" beside "Mount Vernon" is the same place.
   for (size_t i = 1; i < out.size() && i < 6;) {
     bool twice = false;
     for (size_t j = 0; j < i; j++) twice |= plain(out[i].label.c_str(), out[i].label.size()) == plain(out[j].label.c_str(), out[j].label.size());
