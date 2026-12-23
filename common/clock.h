@@ -180,6 +180,9 @@ inline Zone us_zone(const std::string &name) {
   if (name == "America/Los_Angeles") return {8, true};
   if (name == "America/Anchorage") return {9, true};
   if (name == "Pacific/Honolulu") return {10, false};
+  if (name == "America/Adak") return {10, true};
+  if (name == "America/Puerto_Rico") return {4, false};
+  if (name == "Pacific/Guam") return {-10, false};
   return {0, false};
 }
 // For a web address: letters, digits and - . _ as they are, everything else as %XX.

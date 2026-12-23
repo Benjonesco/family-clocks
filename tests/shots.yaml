@@ -8,7 +8,13 @@ esphome:
     then:
       - lambda: "id(n_from) = id(n_to) = 0;"      # the same result at any time of day
       # First start: nothing is set up, so the clock must lead the way by itself.
-      - delay: 6s
+      - delay: 5s
+      - lambda: 'ESP_LOGI("test", "greeting first (want 21), no heart to send yet (want 1), still to come (want 1): %d %d %d", (int) id(lv).get_current_page(), lv_obj_has_flag(id(j_heart), LV_OBJ_FLAG_HIDDEN), id(hello));'
+      - snapshot.take: {id: screen, filename: hello.bmp}
+      - lambda: |-
+          lv_obj_send_event(id(j_clear), LV_EVENT_CLICKED, nullptr);
+          ESP_LOGI("test", "tapped: gone for good (want 0 0): %d %d", id(hello), (int) id(notes).size());
+      - delay: 1s
       - snapshot.take: {id: screen, filename: first.bmp}
       - lambda: |-
           ESP_LOGI("test", "out of the box: the clock (want 1), with the set-up button (want 0): %d %d", (int) id(lv).get_current_page(), lv_obj_has_flag(id(c_setup), LV_OBJ_FLAG_HIDDEN));

@@ -113,6 +113,8 @@ esphome:
           // ESPHome starts the speaker at "100%", which on this chip is 32 decibels of extra gain: every tone was cut flat,
           // and the amplifier ran flat out. 0.75 is no gain at all. How loud things are is decided in sounds.h alone.
           id(spk).set_volume(0.75f);
+          // `sample_rate` above only allows this rate. Without this line the speaker runs at 16000, half speed and an octave low.
+          id(spk).set_audio_stream_info(audio::AudioStreamInfo(16, 1, fam::OUT_RATE));
           ESP_LOGI("clock", "Sound chip volume (want 0.75): %.2f", id(dac).volume());
           // Sound has its own task, so drawing and Wi-Fi can't break it up.
           xTaskCreate([](void *) {
@@ -207,14 +209,14 @@ script:
     then:
       - lambda: "if (!fam::player.repeating() && !fam::backdrop.waking()) fam::player.start(what, loudness);"
 
-  # For giving the clock away: the next owner starts at "Set up Wi-Fi". The message service login stays, because
-  # the new owner was never told it, and so do the sound and screen settings.
+  # For giving the clock away: the next owner starts with the greeting and "Set up Wi-Fi". The message service login stays,
+  # because the new owner was never told it, and so do the weather town and the sound and screen settings.
   - id: wipe
     then:
       - lambda: |-
-          id(k_town) = ""; id(k_tz) = ""; id(k_lat) = 0; id(k_lon) = 0;
           id(has_wifi) = false; id(offline) = false; id(alarm_on) = false; id(trouble) = "";
           while (!id(notes).empty()) id(drop_note).execute();
+          id(hello) = true;
           id(wlan).save_wifi_sta("", "");
           global_preferences->sync();
       - delay: 200ms

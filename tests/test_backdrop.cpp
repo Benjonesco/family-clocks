@@ -17,6 +17,17 @@ static void wav(const char *dir, std::string name, const std::vector<int16_t> &v
   fwrite(h, 4, 11, f); fwrite(v.data(), 2, v.size(), f); fclose(f);
 }
 static double at_hz(const std::vector<int16_t> &v, double hz) { double a = 0, b = 0; for (size_t i = 0; i < v.size(); i++) { double w = .5 - .5 * cos(6.283185307 * i / v.size()); a += w * v[i] * cos(6.283185307 * hz * i / OUT_RATE); b += w * v[i] * sin(6.283185307 * hz * i / OUT_RATE); } return 4 * sqrt(a * a + b * b) / v.size(); }
+// The station itself, if there is a recording: mono, 16 bits, 32000 Hz.
+static void station(const char *file, const char *dir) {
+  static FILE *f; f = fopen(file, "rb"); if (f == nullptr) return;
+  backdrop.radio = [](int16_t *o, int n) { return (int) fread(o, 2, n, f); };
+  for (int vol : {100, 80, 50, 40}) {
+    rewind(f); backdrop.start(RADIO, vol, 0); auto v = run(40);
+    printf("station at %d%%: average %.0f, peak %d\n", vol, rms(v, 5, 40), peak(v)); assert(peak(v) <= Player::LIMIT);
+    if (vol == 100) wav(dir, "Station", v);
+    backdrop.stop(true); run(1);
+  }
+}
 int main(int argc, char **argv) {
   setbuf(stdout, nullptr);
   // The clock's own tones come out exactly as loud as before, with nothing added up high.
@@ -38,6 +49,7 @@ int main(int argc, char **argv) {
     assert(peak(v) > 9000 && peak(v) <= Player::LIMIT && abs(v[0]) < 50);
     backdrop.stop(); auto end = run(3); assert(!backdrop.busy() && peak(end, 2) == 0);
   }
+  if (argc > 2) station(argv[2], argv[1]);
   // Volume, timer and fade
   backdrop.start(FAN, 50, 3); auto v = run(200);
   printf("timer: %.0f at 60 s, %.0f at 140 s, %.0f at 170 s, busy after: %d\n", rms(v, 60, 80), rms(v, 135, 145), rms(v, 168, 172), backdrop.busy());

@@ -18,7 +18,8 @@ time:
       - delay: 7s        # after the welcome tone
       - script.execute: get_weather
   # Optional battery-backed clock module on the I2C socket. Without one these reads and writes just fail quietly.
-  - {platform: ds3231, id: chip, update_interval: never}
+  # Its zone has to be given too: each time source sets the zone for the whole clock, and the last one wins.
+  - {platform: ds3231, id: chip, timezone: "${timezone}", update_interval: never}
 
 ds3231:
 
@@ -114,22 +115,22 @@ mqtt:
     - topic: "family/${my_id}/update"      # any JSON message here means: look for an update now
       then: [{script.execute: check_update}]
 
-# Updates come from the updates folder on GitHub. Checked at 3 AM, installed straight away, never while an alarm is active.
+# Updates come from the updates folder on GitHub. Looked for a minute after starting and every five minutes, and installed
+# straight away, but never around an alarm, while something plays or while somebody is using the clock.
 update:
   - platform: http_request
     id: new_version
     source: "${updates}/${channel}.manifest.json"
     update_interval: never
     on_update_available:
-      - if:
-          condition: {lambda: "return id(a_state) == 0;"}
-          then:
-            - lambda: 'id(fw_line) = "Installing. The clock will restart.";'
-            - delay: 2s
-            - update.perform: new_version
+      - script.execute: install_update
 
 globals:
   - {id: tries, type: int, initial_value: "0"}
+  - {id: calm, type: bool, initial_value: "false"}       # a good moment to restart
+  - {id: asked, type: bool, initial_value: "false"}      # somebody tapped Check now
+  - {id: put_in, type: uint32_t, restore_value: true, initial_value: "0"}      # the version last installed by itself, and how often
+  - {id: put_times, type: int, restore_value: true, initial_value: "0"}
   - {id: mq_wait, type: bool, initial_value: "false"}
   - {id: searching, type: bool, initial_value: "false"}
   - {id: seen, type: "std::array<uint32_t, 16>", restore_value: true}
@@ -146,6 +147,9 @@ interval:
     then:
       - lambda: |-
           size_t page = id(lv).get_current_page();
+          auto t = id(now).now();
+          int left = id(alarm_on) && t.is_valid() ? fam::minutes_to_alarm(id(alarm_rep), t.day_of_week - 1, t.hour * 60 + t.minute, id(alarm_min)) : -1;
+          id(calm) = id(a_state) == 0 && (left < 0 || left > 15) && (page == 1 || page == 2 || page == 5 || page == 21) && !fam::mixer.busy() && id(undo) == 0;
           // The radio follows what the clock is playing: off once that has faded out, for whatever reason.
           if (fam::radio.state() != fam::RadioPlayer::OFF && fam::radio.state() != fam::RadioPlayer::FAILED && !fam::backdrop.on_air() && !fam::backdrop.busy() && !id(early)) fam::radio.stop();
           id(air) = (int) fam::radio.state();
@@ -171,14 +175,15 @@ interval:
       - if:
           condition: {lambda: "auto t = id(now).now(); return id(online) && t.is_valid() && t.timestamp - id(wx_at) > 20 * 60;"}
           then: {script.execute: get_weather}
-  - interval: 1h
+  - interval: 5min
+    startup_delay: 60s
     then:
       - if:
-          condition: {lambda: "auto t = id(now).now(); return id(k_auto) && !id(offline) && t.is_valid() && t.hour == 3 && !fam::backdrop.busy();"}
-          then: [{script.execute: check_update}]
+          condition: {lambda: "return id(k_auto) && id(online) && id(calm);"}
+          then: [{lambda: "id(asked) = false;"}, {script.execute: look_for_update}]
 
 esphome:
-  includes: ["<sys/time.h>", common/wifi_notes.h, common/radio.h]
+  includes: ["<sys/time.h>", common/wifi_notes.h, common/radio.h, common/places.h, common/towns.h]
   project: {name: benjonesco.family-clock, version: "${version}"}
   on_boot:
     priority: -50      # after the message service has started up
@@ -246,7 +251,23 @@ script:
           tv.tv_sec = stamp;
           settimeofday(&tv, nullptr);
           id(chip).write_time();
+  # A version that won't go in, or that the clock falls back from, is tried three times by itself and then left alone, so
+  # it can't restart all day. Check now always tries.
+  - id: install_update
+    then:
+      - lambda: |-
+          if (id(a_state) != 0 || (!id(asked) && !id(calm))) return;
+          uint32_t v = fnv1_hash(id(new_version).update_info.latest_version);
+          if (v != id(put_in)) { id(put_in) = v; id(put_times) = 0; }
+          if (!id(asked) && id(put_times) >= 3) { id(fw_line) = "An update didn't install. Tap Check now."; return; }
+          id(put_times)++;
+          id(fw_line) = "Installing. The clock will restart.";
+          id(draw).execute();
+          global_preferences->sync();
+          id(new_version).perform(false);
   - id: check_update
+    then: [{lambda: "id(asked) = true;"}, {script.execute: look_for_update}]
+  - id: look_for_update
     mode: restart
     then:
       - component.update: new_version
@@ -254,12 +275,7 @@ script:
       - lambda: |-
           auto st = id(new_version).state;
           // Still only "available": the first try failed, or an alarm was on. ESPHome won't announce the same version twice.
-          if (st == update::UPDATE_STATE_AVAILABLE && id(a_state) == 0) {
-            id(fw_line) = "Installing. The clock will restart.";
-            id(draw).execute();
-            id(new_version).perform(false);
-            return;
-          }
+          if (st == update::UPDATE_STATE_AVAILABLE) { id(install_update).execute(); if (id(fw_line) != "Checking...") return; }
           if (id(fw_line) != "Checking...") return;
           id(fw_line) = st == update::UPDATE_STATE_NO_UPDATE ? "Up to date" : st == update::UPDATE_STATE_AVAILABLE ? "An update is ready" : "Couldn't check. Try again later.";
 
@@ -319,7 +335,23 @@ script:
           on_connect: [{script.execute: joined}, {script.execute: get_weather}]
           on_error: [{lambda: 'id(toast).execute(std::string("That didn''t connect. Check the password."));'}]
 
+  # US towns and ZIP codes come from the clock's own list. Only what isn't in it is looked up on the internet.
   - id: find_town
+    parameters: {query: string}
+    then:
+      - lambda: |-
+          id(picks).clear();
+          for (auto &t : fam::find_towns(query)) {
+            char lat[16], lon[16];
+            snprintf(lat, sizeof lat, "%.2f", t.lat);
+            snprintf(lon, sizeof lon, "%.2f", t.lon);
+            id(picks).push_back({t.label, lat, lon, t.zone, ""});
+          }
+          if (id(picks).size() == 1) { auto p = id(picks)[0]; id(set_town).execute(p[0], p[1], p[2], p[3]); }
+          else if (!id(picks).empty()) id(show_picks).execute(std::string("Which one?"));
+          else if (isdigit((unsigned char) query[0])) id(toast).execute(std::string("That ZIP code isn't on the list. Try the town's name."));
+          else id(find_far).execute(query.substr(0, query.find(',')));      // the service doesn't understand "Town, State"
+  - id: find_far
     parameters: {query: string}
     then:
       - if:
@@ -329,7 +361,7 @@ script:
             - http_request.get:
                 url: !lambda 'return "https://geocoding-api.open-meteo.com/v1/search?count=5&language=en&format=json&name=" + fam::url_text(query);'
                 capture_response: true
-                max_response_buffer_size: 6kB
+                max_response_buffer_size: 64kB      # a big city brings all its postal codes
                 on_response:
                   - lambda: |-
                       id(picks).clear();

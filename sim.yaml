@@ -9,6 +9,8 @@ substitutions:
   peer1_name: William
   peer2_id: ben
   peer2_name: Ben
+  hello: Merry Christmas, Mom and Dad!
+  hello_from: Ben
 packages:
   people: !include common/people.yaml
   ui: !include common/ui.yaml

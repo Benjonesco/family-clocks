@@ -9,6 +9,8 @@ substitutions:
   peer1_id: ben
   peer1_name: Ben
   timezone: America/New_York
+  hello: Merry Christmas, Mom and Dad!
+  hello_from: Ben
 packages:
   people: !include common/people.yaml
   ui: !include common/ui.yaml

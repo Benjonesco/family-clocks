@@ -165,6 +165,29 @@ class Resampler {
   std::vector<float> table_; float hist_[2 * TAPS]{}, at_{0}, step_{1}; int pos_{0}, rate_{0}, channels_{0};
 };
 
+// Holds peaks under the speaker's limit so the rest can be louder. It hears 3 ms ahead, so the level eases down before a
+// peak instead of cutting its top off.
+class Press {
+ public:
+  static constexpr int AHEAD = 96;
+  float next(float x) {
+    float tall = fabsf(x);
+    if (tall >= hold_) hold_ = tall, age_ = 0;
+    else if (++age_ > AHEAD) hold_ += (tall - hold_) * .0008f;        // about 40 ms to let go
+    float goal = hold_ > TOP ? TOP / hold_ : 1;
+    gain_ += (goal - gain_) * (goal < gain_ ? .05f : .0008f);
+    float out = late_[at_] * gain_;
+    late_[at_] = x;
+    at_ = (at_ + 1) % AHEAD;
+    return out;
+  }
+  void clear() { for (auto &l : late_) l = 0; hold_ = 0; gain_ = 1; }
+
+ protected:
+  static constexpr float TOP = Player::LIMIT * .97f;
+  float late_[AHEAD]{}, hold_{0}, gain_{1}; int at_{0}, age_{0};
+};
+
 class Backdrop {
  public:
   // Where the radio's sound comes from; gives back how many samples there were.
@@ -200,18 +223,22 @@ class Backdrop {
       waking_ = false; what_ = -1; next_ = -1; stop_ = true;
       return;
     }
-    if (what_ < 0) { what_ = next_.load(); level_ = 0; if (what_ != RADIO) sleep_.start(what_); }
-    float x = std::max(0, std::min(100, volume_.load())) / 100.f, goal = x * x;
+    if (what_ < 0) { what_ = next_.load(); level_ = 0; press_.clear(); deep_ = Filter{}; deep_.tune(150, 1.4f); if (what_ != RADIO) sleep_.start(what_); }
+    float x = std::max(0, std::min(100, volume_.load())) / 100.f, goal = x * sqrtf(x);
     if (next_ != what_) goal = 0;                              // fading out, to change or to stop
     if (what_ == RADIO) {
       int16_t part[64];
       for (int i = 0; i < n; i += 64) {
         int want = std::min(64, n - i), got = radio == nullptr ? 0 : radio(part, want);
-        for (int k = 0; k < want; k++) out[i + k] += (k < got ? part[k] : 0) * (Player::LIMIT / 32768) * gain_(goal);
+        for (int k = 0; k < want; k++) {
+          float s = (k < got ? part[k] : 0) * (Player::LIMIT / 32768) * RADIO_LOUD;
+          deep_.run(s);                 // the lowest notes don't come out of a small speaker, they only use up its strength
+          out[i + k] += press_.next((s - deep_.low) * gain_(goal));
+        }
         for (int k = 0; k < got; k++) power_ += (float) part[k] * part[k];
       }
     } else {
-      for (int i = 0; i < n; i++) out[i] += sleep_.next() * LOUD[what_] * gain_(goal);
+      for (int i = 0; i < n; i++) out[i] += press_.next(sleep_.next() * LOUD[what_] * gain_(goal));
       power_ += 1e6f * n;
     }
     if (goal == 0 && level_ < .0005f && next_ != what_) { what_ = -1; if (stop_) next_ = -1; }
@@ -236,10 +263,12 @@ class Backdrop {
     }
     return quiet_ > (heard_ ? 10 : 6) * OUT_RATE || awake_ > 300LL * OUT_RATE;
   }
-  // Brings each sound to about the same loudness, with its peaks under the speaker's limit at 100%.
-  static constexpr float LOUD[] = {18500, 16000, 60000, 78000, 16000};
+  // Brings each sound to about the same loudness at 100%; Press keeps the peaks in.
+  static constexpr float LOUD[] = {33000, 28500, 100000, 115000, 28500}, RADIO_LOUD = 2.3f;
+  Press press_;
+  Filter deep_;
   SleepSound sleep_;
-  std::atomic<int> what_{-1}, next_{-1}, volume_{40};
+  std::atomic<int> what_{-1}, next_{-1}, volume_{50};
   std::atomic<bool> stop_{false}, timed_{false};
   std::atomic<int64_t> count_{0};
   float level_{0}, power_{0};

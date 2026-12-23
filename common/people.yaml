@@ -2,7 +2,9 @@
 substitutions:
   peer2_id: ""        # a second person to message, optional
   peer2_name: ""
-  version: "1.1.1"
+  version: "1.1.2"
+  hello: ""           # a greeting for the very first start, optional
+  hello_from: ""
   channel: ${my_id}   # which of the updates this clock follows; a test build has its own
   # The station's own stream, from its website. If it moves, change it here and send an update.
   radio_name: WNCW

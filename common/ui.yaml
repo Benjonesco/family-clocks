@@ -30,6 +30,10 @@ esphome:
               id(chime).execute(0, id(soft_vol));
             }, LV_EVENT_CLICKED, nullptr);
       - delay: 2500ms
+      # The first time only: a greeting, up until somebody taps it. "Start over" brings it back.
+      - lambda: |-
+          auto t = id(now).now();
+          if (id(hello) && *"${hello}" && (!t.is_valid() || t.month == 12 || t.month == 1)) id(notes).insert(id(notes).begin(), {"${hello_from}", "${hello}", "", "christmas", "hello"});
       - script.execute: home       # always the clock, set up or not
       - delay: 1500ms
       - wait_until: {condition: {lambda: "return !fam::player.busy();"}, timeout: 6s}     # not both at once: each needs a lot of power
@@ -93,11 +97,12 @@ globals:
   - {id: lake_at, type: time_t, initial_value: "0"}
   - {id: v_day, type: int, initial_value: "1"}
   - {id: v_slot, type: int, initial_value: "1"}
-  - {id: play_vol, type: int, restore_value: true, initial_value: "40"}      # sleep sounds and radio
+  - {id: play_vol, type: int, restore_value: true, initial_value: "50"}      # sleep sounds and radio
   - {id: play_mins, type: int, restore_value: true, initial_value: "30"}     # sleep timer; 0 is until stopped
   - {id: wake_with, type: int, restore_value: true, initial_value: "-1"}     # a sleep sound or the radio instead of the tone
   - {id: room_adj, type: int, restore_value: true, initial_value: "0"}      # degrees added to the room sensor's reading
   - {id: msg_set, type: bool, initial_value: "false"}      # the message service has been set up
+  - {id: hello, type: bool, restore_value: true, initial_value: "true"}      # the greeting for the first start is still to come
   - {id: early, type: bool, initial_value: "false"}      # the station is being fetched a minute before it is needed
   - {id: air, type: int, initial_value: "0"}       # the radio: 0 off, 1 connecting, 2 playing, 3 gave up
   - {id: v_nights, type: int, initial_value: "2"}
@@ -150,7 +155,7 @@ script:
       - lambda: |-
           if (id(notes).empty()) return;
           auto &n = id(notes).front();
-          bool reply = n[0] == "${peer1_name}" || (*"${peer2_id}" && n[0] == "${peer2_name}");
+          bool reply = n[4] == "hello" ? false : n[0] == "${peer1_name}" || (*"${peer2_id}" && n[0] == "${peer2_name}");
           std::string from = "From " + n[0] + (n[2].empty() ? "" : ", " + n[2]);
           int what = fam::picture(n[3]);
           if (what >= 0) {
@@ -364,7 +369,7 @@ script:
             put(id(u_line), id(fw_line).empty() ? "Not checked yet" : id(fw_line));
             put(id(u_net), id(net_line));
             put(id(u_wipe), id(wipe_until) > millis() ? "Tap again" : "Start over");
-            put(id(u_last), id(trouble).empty() ? "Updates install by themselves around 3 AM." : "Last restart: " + id(trouble));
+            put(id(u_last), id(trouble).empty() ? "Updates install by themselves within a few minutes." : "Last restart: " + id(trouble));
             put(id(u_auto), id(k_auto) ? "Automatic: on" : "Automatic: off");
           } else if (page == 10) {
             if (id(lake_at) == 0) put(id(l_age), "Waiting for the lake house");
@@ -536,6 +541,7 @@ script:
           if (id(notes).empty()) return;
           std::string key = id(notes).front()[4];
           id(notes).erase(id(notes).begin());
+          if (key == "hello") { id(hello) = false; return; }
           id(note_done).execute(key);
   # Sleep sounds and radio: -1 stops, and so does choosing the one that is playing.
   - id: play
@@ -1306,7 +1312,7 @@ lvgl:
       widgets:
         - label: {text: "Updates", x: 22, y: 20, styles: head}
         - button: {<<: *back}
-        # Forgets the Wi-Fi, town, alarm and notes, for giving the clock away. Asks twice.
+        # Forgets the Wi-Fi, alarm and notes, for giving the clock away. Asks twice.
         - button:
             styles: back
             align: TOP_RIGHT
